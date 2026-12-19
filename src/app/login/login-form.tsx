@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { authClient } from "@/lib/auth-client";
-import { Turnstile, type TurnstileHandle } from "@/components/turnstile";
-import type { TurnstileClientConfig } from "@/server/turnstile";
+import { Captcha, type CaptchaHandle } from "@/components/captcha";
+import type { CaptchaClientConfig } from "@/server/captcha";
 import { requestSignInAction } from "./actions";
 
 const CODE_LENGTH = 6;
@@ -18,7 +18,7 @@ function isStandalone() {
 
 const noopSubscribe = () => () => {};
 
-export function LoginForm({ turnstile }: { turnstile?: TurnstileClientConfig | null }) {
+export function LoginForm({ captcha }: { captcha?: CaptchaClientConfig | null }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -33,7 +33,7 @@ export function LoginForm({ turnstile }: { turnstile?: TurnstileClientConfig | n
   const [resent, setResent] = useState(false);
   const standalone = useSyncExternalStore(noopSubscribe, isStandalone, () => false);
   const verifyingRef = useRef(false);
-  const captcha = useRef<TurnstileHandle>(null);
+  const captchaRef = useRef<CaptchaHandle>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -45,19 +45,19 @@ export function LoginForm({ turnstile }: { turnstile?: TurnstileClientConfig | n
   async function send(): Promise<boolean> {
     setSending(true);
     setError("");
-    let turnstileToken: string | undefined;
-    if (turnstile) {
-      turnstileToken = (await captcha.current?.token()) ?? undefined;
-      if (!turnstileToken) {
+    let captchaToken: string | undefined;
+    if (captcha) {
+      captchaToken = (await captchaRef.current?.token()) ?? undefined;
+      if (!captchaToken) {
         setSending(false);
         setError("Could not confirm you are not a bot. Reload the page and try again.");
         return false;
       }
     }
-    const res = await requestSignInAction({ email: email.trim().toLowerCase(), name: name.trim() || undefined, turnstileToken }).catch(
+    const res = await requestSignInAction({ email: email.trim().toLowerCase(), name: name.trim() || undefined, captchaToken }).catch(
       () => ({ ok: false as const, error: "Could not send the email. Try again." }),
     );
-    if (turnstile) captcha.current?.reset(); // tokens are single-use: get a fresh one for "Resend email"
+    if (captcha) captchaRef.current?.reset(); // tokens are single-use: get a fresh one for "Resend email"
     setSending(false);
     if (!res.ok) {
       setError(res.error);
@@ -116,11 +116,11 @@ export function LoginForm({ turnstile }: { turnstile?: TurnstileClientConfig | n
     if (digits.length === CODE_LENGTH) void verify(digits);
   }
 
-  // The widget stays mounted on both steps so "Resend email" has a token too.
+  // The bot check stays mounted on both steps so "Resend email" has a token too.
   return (
     <>
       {step === "code" ? renderCode() : renderEmail()}
-      {turnstile && <Turnstile ref={captcha} siteKey={turnstile.siteKey} appearance={turnstile.appearance} action="login" />}
+      {captcha && <Captcha ref={captchaRef} config={captcha} action="login" />}
     </>
   );
 

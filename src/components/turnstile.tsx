@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import type { CaptchaHandle } from "@/components/captcha";
 
 /** Minimal typing for the parts of Cloudflare's Turnstile API used here. */
 type TurnstileApi = {
@@ -33,18 +34,11 @@ function loadTurnstile(): Promise<TurnstileApi> {
   return scriptPromise;
 }
 
-export type TurnstileHandle = {
-  /** The current token, waiting up to `timeoutMs` for the widget to produce one; null if none came. */
-  token: (timeoutMs?: number) => Promise<string | null>;
-  /** Discard the used token and get a fresh one (tokens are single-use). */
-  reset: () => void;
-};
-
 /**
  * Cloudflare Turnstile widget. Renders as soon as it mounts, so with the default `interaction-only` appearance the
  * check usually finishes in the background before the visitor submits.
  */
-export function Turnstile({ siteKey, appearance, action, ref }: { siteKey: string; appearance: string; action: string; ref?: Ref<TurnstileHandle> }) {
+export function Turnstile({ siteKey, appearance, action, ref }: { siteKey: string; appearance: string; action: string; ref?: Ref<CaptchaHandle> }) {
   const el = useRef<HTMLDivElement>(null);
   const widgetId = useRef<string | null>(null);
   const token = useRef<string | null>(null);

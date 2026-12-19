@@ -70,6 +70,8 @@ Real process environment variables override `.env` files. See `.env.example` for
 | `SETUP_TOKEN` | If set, `/setup` also requires it (recommended for public deployments) | Unset: no token |
 | `TURNSTILE_SECRET_KEY`, `TURNSTILE_SITE_KEY` | Cloudflare Turnstile bot check on the login form | Off unless both are set. Verified server-side before the sign-in email is sent (and before the rate limit counts the request) |
 | `TURNSTILE_APPEARANCE` | Turnstile widget appearance: `interaction-only`, `always` or `execute` | `interaction-only`: invisible unless Cloudflare needs a click. For the least friction also pick the Invisible widget mode in the Cloudflare dashboard |
+| `RECAPTCHA_SECRET_KEY`, `RECAPTCHA_SITE_KEY` | Google reCAPTCHA v3 bot check on the login form (alternative to Turnstile) | Off unless both are set. If Turnstile is also configured, Turnstile is used. Verified server-side the same way |
+| `RECAPTCHA_MIN_SCORE` | Lowest reCAPTCHA v3 score (0.0 to 1.0) allowed to sign in | `0.3` (lenient; Google suggests starting at `0.5`) |
 | `CRON_SECRET` | Bearer token for `/api/cron/*` | Required for the cron routes |
 | `EAGER_DRAIN_EMAIL` | `true` sends queued email right after the request that queued it | Off: production email waits for `/api/cron/email`. Turn on for hosts with daily-only crons (Vercel Hobby) |
 | `APP_TIMEZONE` | Timezone for events and the digest | `America/New_York` |

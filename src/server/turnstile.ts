@@ -1,6 +1,6 @@
 /**
  * Optional Cloudflare Turnstile check on the login form. It is on only when TURNSTILE_SECRET_KEY and
- * TURNSTILE_SITE_KEY are both set. Unset, the login works exactly as before.
+ * TURNSTILE_SITE_KEY are both set (src/server/captcha.ts picks between it and reCAPTCHA).
  */
 
 export const TURNSTILE_ACTION = "login";
