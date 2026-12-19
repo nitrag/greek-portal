@@ -30,13 +30,25 @@ function pickLabelFont(map: MlMap): string[] | null {
   return stacks.find((f) => f.some((n) => /bold/i.test(n))) ?? stacks[0] ?? null;
 }
 
+// The "approximate location" ring around each pin is 1 km across (500 m radius).
+const RING_RADIUS_METERS = 500;
+const RING_MIN_ZOOM = 12.5;
+// Web-Mercator ground resolution at zoom 0 with MapLibre's 512px tiles.
+const METERS_PER_PX_Z0 = 40_075_016.686 / 512;
+
+/** Pixel radius of the ring at zoom 0, at this latitude (the layer scales it per zoom). */
+function ringPx(lat: number) {
+  const metersPerPx = METERS_PER_PX_Z0 * Math.cos((lat * Math.PI) / 180);
+  return RING_RADIUS_METERS / metersPerPx;
+}
+
 function toGeoJson(pins: MapPin[]) {
   return {
     type: "FeatureCollection" as const,
     features: pins.map((p) => ({
       type: "Feature" as const,
       geometry: { type: "Point" as const, coordinates: [p.lng, p.lat] },
-      properties: { id: p.id },
+      properties: { id: p.id, ringPx: ringPx(p.lat) },
     })),
   };
 }
@@ -201,6 +213,32 @@ export default function MemberMap({
           paint: { "text-color": "#ffffff" },
         });
       }
+      // 1 km-wide ring under each pin, so it reads as an approximate area rather than an exact spot.
+      // Pixel size doubles per zoom level, so an exponential(2) ramp keeps it 1 km on the ground.
+      map.addLayer({
+        id: "pin-rings",
+        type: "circle",
+        source: SRC,
+        minzoom: RING_MIN_ZOOM,
+        filter: ["!", ["has", "point_count"]],
+        paint: {
+          "circle-radius": [
+            "interpolate",
+            ["exponential", 2],
+            ["zoom"],
+            0,
+            ["get", "ringPx"],
+            24,
+            ["*", ["get", "ringPx"], 2 ** 24],
+          ],
+          "circle-color": "#2563EB",
+          "circle-opacity": 0.1,
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#2563EB",
+          "circle-stroke-opacity": 0.7,
+          "circle-pitch-alignment": "map",
+        },
+      });
       map.addLayer({
         id: "pins",
         type: "circle",
