@@ -7,6 +7,7 @@ import { formatDateTime } from "@/lib/format";
 import { isOfficer, requireMember } from "@/server/authz";
 import { getEvent } from "@/server/events";
 import { requireFeature } from "@/server/features";
+import { markViewed } from "@/server/reads";
 import { AddToCalendar } from "../add-to-calendar";
 import { CancelEvent } from "../cancel-event";
 
@@ -23,6 +24,7 @@ export default async function EventPage({ params }: PageProps<"/calendar/[id]">)
   const officer = isOfficer(m);
   const e = await getEvent({ memberId: m.member.id, isOfficer: officer }, id);
   if (!e) notFound();
+  await markViewed({ memberId: m.member.id }, "event", e.id);
   const tz = appTz();
   const base = baseUrl();
   const cancelled = !!e.cancelledAt;

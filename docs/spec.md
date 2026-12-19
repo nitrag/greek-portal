@@ -140,7 +140,7 @@ Conventions: UUID primary keys. `created_at`, `updated_at` and `updated_by` on e
 - **`thread_reads`**: member_id, thread_id, last_read_at (unread tracking).
 
 ### Notifications
-- **`notification_prefs`**: member_id, `mode` (`instant` | `daily_digest` | `mentions_only` | `off`), per-channel overrides.
+- **`notification_prefs`**: member_id, `mode` and `push_mode` (`participating` | `all` | `off`), `weekly_digest` (bool).
 - **`notifications`**: member_id, kind, thread_id, post_id, created_at, read_at.
 - **`push_subscriptions`**: member_id, endpoint, keys, created_at.
 - **`email_queue`**: to_email, subject, body_html, body_text, status (`queued` | `sent` | `failed`), attempts, send_after, sent_at. A worker (scheduled job) drains it through SMTP.

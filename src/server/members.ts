@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, type Tx } from "@/db";
-import { DEFAULT_NOTIFICATION_MODE, NOTIFICATION_MODES, type NotificationMode } from "@/lib/notification-modes";
+import { DEFAULT_NOTIFICATION_MODE, NOTIFICATION_MODES, parseMode, type NotificationMode } from "@/lib/notification-modes";
 import { members, memberEmails, notificationPrefs, type MemberRow } from "@/db/schema";
 import { bioLength, normalizeBio, validateBio } from "@/lib/bio";
 import { normalizeSocial, type SocialPlatform } from "@/lib/social";
@@ -271,11 +271,28 @@ const profileSchema = z.object({
   showPhone: bool,
   showAddressText: bool,
   notificationMode: z.enum(NOTIFICATION_MODES),
+  weeklyDigest: bool,
 });
 
-export async function getNotificationMode(memberId: string) {
+export type NotificationPrefs = { mode: NotificationMode; pushMode: NotificationMode; weeklyDigest: boolean };
+
+/** Email mode, push mode and the Weekly Digest checkbox (defaults when the member never saved them). */
+export async function getNotificationPrefs(memberId: string): Promise<NotificationPrefs> {
   const [row] = await getDb().select().from(notificationPrefs).where(eq(notificationPrefs.memberId, memberId));
-  return (row?.mode ?? DEFAULT_NOTIFICATION_MODE) as NotificationMode;
+  return {
+    mode: parseMode(row?.mode ?? DEFAULT_NOTIFICATION_MODE),
+    pushMode: parseMode(row?.pushMode ?? DEFAULT_NOTIFICATION_MODE),
+    weeklyDigest: row?.weeklyDigest ?? true,
+  };
+}
+
+/** Push mode, set from the push panel on the profile page. */
+export async function setPushMode(memberId: string, raw: unknown): Promise<void> {
+  const pushMode = z.enum(NOTIFICATION_MODES).parse(raw);
+  await getDb()
+    .insert(notificationPrefs)
+    .values({ memberId, pushMode })
+    .onConflictDoUpdate({ target: notificationPrefs.memberId, set: { pushMode } });
 }
 
 /** Members can only change the whitelisted fields below; role/title/status/user_id are never touched. */
@@ -285,7 +302,7 @@ export async function updateOwnProfile(
 ): Promise<ActionResult> {
   const parsed = profileSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
-  const { notificationMode, ...fields } = parsed.data;
+  const { notificationMode, weeklyDigest, ...fields } = parsed.data;
   await getDb().transaction(async (tx) => {
     const [before] = await tx.select().from(members).where(eq(members.id, memberId)).for("update");
     const addressChanged = (["street", "city", "state", "postalCode", "country"] as const).some(
@@ -304,8 +321,8 @@ export async function updateOwnProfile(
       .returning();
     await tx
       .insert(notificationPrefs)
-      .values({ memberId, mode: notificationMode })
-      .onConflictDoUpdate({ target: notificationPrefs.memberId, set: { mode: notificationMode } });
+      .values({ memberId, mode: notificationMode, weeklyDigest })
+      .onConflictDoUpdate({ target: notificationPrefs.memberId, set: { mode: notificationMode, weeklyDigest } });
     const changed = Object.keys(fields).filter(
       (k) => (before as Record<string, unknown>)[k] !== (after as Record<string, unknown>)[k],
     );
@@ -318,7 +335,7 @@ export async function updateOwnProfile(
       tableName: "members",
       rowId: memberId,
       oldValue: Object.fromEntries(changed.map((k) => [k, shown(before as Record<string, unknown>, k)])),
-      newValue: { ...Object.fromEntries(changed.map((k) => [k, shown(after as Record<string, unknown>, k)])), notificationMode },
+      newValue: { ...Object.fromEntries(changed.map((k) => [k, shown(after as Record<string, unknown>, k)])), notificationMode, weeklyDigest },
     });
   });
   return { ok: true, message: "Profile saved" };

@@ -5,6 +5,8 @@ import { getDb } from "@/db";
 import { members, calendarFeedTokens, events, type EventRow } from "@/db/schema";
 import { appTz, dayKey, isDateKey, isTimeKey, zonedToUtc, type CalendarEvent } from "@/lib/calendar";
 import { audit } from "./audit";
+import { isFeatureEnabled } from "./features";
+import { createNotifications, notificationAudience } from "./notifications";
 
 export type Caller = { memberId: string; isOfficer: boolean };
 export type Officer = { member: { id: string } };
@@ -175,7 +177,22 @@ export async function createEvent(officer: Officer, raw: unknown): Promise<strin
       .returning();
     await audit(tx, { actorId: officer.member.id, action: "event.create", tableName: "events", rowId: id, newValue: snapshot(row) });
   });
+  await notifyEvent(officer.member.id, id, v.visibility, "event");
   return id;
+}
+
+/**
+ * New or cancelled event: notify members whose email or push mode is "All" and who can see it (officer-only events
+ * go to officers), never the officer who did it. Edits notify nobody. Best effort: never throws.
+ */
+async function notifyEvent(actorId: string, eventId: string, visibility: string, kind: "event" | "event_cancelled") {
+  try {
+    if (!(await isFeatureEnabled("calendar"))) return;
+    const ids = await notificationAudience({ officersOnly: visibility === "officers", allModeOnly: true, exclude: [actorId] });
+    await createNotifications(ids.map((memberId) => ({ memberId, kind, eventId, actorId })));
+  } catch (e) {
+    console.error("event notification failed", e);
+  }
 }
 
 export async function updateEvent(officer: Officer, id: string, raw: unknown): Promise<void> {
@@ -194,10 +211,10 @@ export async function updateEvent(officer: Officer, id: string, raw: unknown): P
 }
 
 export async function cancelEvent(officer: Officer, id: string): Promise<void> {
-  await getDb().transaction(async (tx) => {
+  const cancelled = await getDb().transaction(async (tx) => {
     const [before] = await tx.select().from(events).where(eq(events.id, id)).for("update");
     if (!before) throw new EventError("Event not found");
-    if (before.cancelledAt) return;
+    if (before.cancelledAt) return null;
     const now = new Date();
     const [after] = await tx
       .update(events)
@@ -205,7 +222,9 @@ export async function cancelEvent(officer: Officer, id: string): Promise<void> {
       .where(eq(events.id, id))
       .returning();
     await audit(tx, { actorId: officer.member.id, action: "event.cancel", tableName: "events", rowId: id, oldValue: snapshot(before), newValue: snapshot(after) });
+    return after;
   });
+  if (cancelled) await notifyEvent(officer.member.id, id, cancelled.visibility, "event_cancelled");
 }
 
 /* ------------------------------ feed tokens ------------------------------ */

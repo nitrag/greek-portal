@@ -2,7 +2,7 @@
 
 Product intent is sketched in [`spec.md`](spec.md) (an example set of requirements). This file records the
 original MVP scope and the architecture decisions that override or narrow the spec. Later features
-(calendar, gallery, map, digest, feature toggles, branding) are described in the README.
+(calendar, gallery, map, digest, notifications and push, feature toggles, branding) are described in the README.
 
 ## Scope
 
@@ -14,7 +14,7 @@ pinned + announcement threads, @mentions, reactions, edit history, hide/lock mod
 unread tracking, full-text search), in-app notifications + email notifications via queue.
 
 **Out of the MVP (several were added later, see the README): Google login, attachments/S3, directory/map,
-events/calendar, gallery, weekly digest. Still not built: polls/votes, fundraising, push, meetings, documents, MCP.
+events/calendar, gallery, weekly digest, web push. Still not built: polls/votes, fundraising, meetings, documents, MCP.
 
 ## Portability rules (do not break)
 
@@ -39,7 +39,8 @@ The app must run on any plain Postgres host and any S3-compatible store, with no
 - Other env (put defaults in `.env.example`, values in `.env.local`):
   `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (http://localhost:3100), `SMTP_HOST`,
   `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE`, `MAIL_FROM`, `CRON_SECRET`, `EAGER_DRAIN_EMAIL`,
-  `APP_TIMEZONE` (America/New_York).
+  `APP_TIMEZONE` (America/New_York), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `UNSUBSCRIBE_SECRET`,
+  `NOTIFY_DELIVERY`.
 
 ## Data model (Drizzle, `src/db/schema.ts`)
 
@@ -81,12 +82,18 @@ Better Auth's Drizzle schema expectations.
 - `reactions`: post_id, member_id, emoji, unique(post_id, member_id, emoji).
 - `mentions`: post_id, member_id.
 - `thread_reads`: member_id, thread_id, last_read_at, PK(member_id, thread_id).
-- `notification_prefs`: member_id PK, mode (`instant|weekly_digest|mentions_only|off`, default
-  weekly_digest; `last_digest_at`).
-- `notifications`: id, member_id, kind (`mention|reply|announcement`), thread_id,
-  post_id, actor_id, created_at, read_at.
-- `email_queue`: id, to_email, subject, body_html, body_text, status
-  (`queued|sent|failed`), attempts, last_error, send_after, sent_at, created_at.
+- `notification_prefs`: member_id PK, mode (email) and push_mode (`participating|all|off`, default
+  participating), weekly_digest (bool, default true), `last_digest_at`.
+- `notifications`: id, member_id, kind (`mention|mention_all|reply|watched_reply|announcement|new_thread|photo_comment|
+  photo_upload|event|event_cancelled`), thread_id, post_id, photo_id, photo_comment_id, event_id, actor_id, created_at,
+  read_at, and delivery stamps dispatched_at, pushed_at, emailed_at, summarized_at.
+- `thread_subscriptions`: PK(member_id, thread_id), state (`subscribed|unsubscribed`), reason
+  (`author|replied|mentioned|manual`).
+- `member_reads`: PK(member_id, target_type `thread|photo|event`, target_id), read_at; viewing marks notifications read.
+- `push_subscriptions`: member_id, endpoint (unique), p256dh, auth, user_agent, last_used_at, failure_count.
+- `email_queue`: id, to_email, subject, body_html, body_text, notification_id
+  (notification emails are rendered at send time), headers (jsonb), status
+  (`queued|sent|failed|skipped`), attempts, last_error, send_after, sent_at, created_at.
 
 DB-level guards (SQL in a migration): audit_log and post_revisions reject UPDATE/DELETE;
 a trigger blocks demoting/deactivating the last active officer.
@@ -122,9 +129,22 @@ a trigger blocks demoting/deactivating the last active officer.
 - Markdown via react-markdown + remark-gfm, no raw HTML.
 - Search: Postgres full-text (`websearch_to_tsquery`) over thread titles + post bodies,
   visibility-filtered.
-- Notifications: mention → mentioned person; reply → thread author (+ parent post
-  author); announcement → everyone who can see it. Email per prefs: `off` none;
-  `mentions_only` mentions + announcements; `weekly_digest` (default) same plus a weekly summary email; `instant` all.
+- Notifications: one per person per post, the strongest reason wins (mention > mention_all (officer `@all`) >
+  announcement > new_thread > reply > watched_reply). Authors, repliers and @mentioned members are subscribed to a
+  thread (`thread_subscriptions`, GitHub-style, manual unsubscribe sticks until they reply again); replies notify
+  subscribers, and members whose mode is `all` also get `watched_reply`. Email and push modes (`participating` default,
+  `all`, `off`) are set separately; `modeAllows(mode, kind)` in `src/lib/notification-modes.ts` is the single filter:
+  `participating` covers mention, mention_all, reply, announcement and photo_comment; `all` adds the rest.
+- Delivery (`src/server/notify-dispatch.ts`, `/api/cron/notify`): new rows are claimed (`dispatched_at`); push users
+  (installed app, VAPID keys set, push mode covers the kind) get a push, everyone else an email queued per their email
+  mode; a pushed notification still unread after the admin-set delay (`org_settings` `notifications`, default 60
+  minutes) gets an email; push users get a 9am summary email (once a day, marker in `org_settings`
+  `notification_summary`); then the email queue drains. Notification emails are rendered at send time. Rows older
+  than 24h are never sent. The daily `/api/cron/email` runs the same pass. Web Push lives in `src/server/push.ts`
+  (endpoints restricted to known push hosts, 10 devices per member, pruned on 404/410 or 5 failures) and `public/sw.js`.
+- Weekly Digest (`src/server/digest.ts`): independent of the modes; sent to active members who have signed in with
+  `weekly_digest` on. Footer unsubscribe uses a stateless HMAC token (`unsubscribe-token.ts`, 90 days) plus RFC 8058
+  one-click headers; it only turns the digest off.
 - Seed channels: General (`general`), Announcements (`announcements`,
   members_can_post=false), Board (`board`, kind board, members_can_post=false),
   Officers (`officers`, visibility officers).

@@ -6,15 +6,11 @@ import { authClient } from "@/lib/auth-client";
 import { Captcha, type CaptchaHandle } from "@/components/captcha";
 import type { CaptchaClientConfig } from "@/server/captcha";
 import { requestSignInAction } from "./actions";
+import { isStandalone } from "@/lib/standalone";
 
 const CODE_LENGTH = 6;
 const MAX_ATTEMPTS = 5;
 const RESEND_SECONDS = 60;
-
-/** True when the page runs as an installed app (iOS home screen or any display-mode: standalone). */
-function isStandalone() {
-  return window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
-}
 
 const noopSubscribe = () => () => {};
 

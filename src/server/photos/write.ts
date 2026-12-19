@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { getDb, type Tx } from "@/db";
-import { photos, photoTags, tags } from "@/db/schema";
+import { notifications, photos, photoTags, tags } from "@/db/schema";
 import { normalizeLocalDateTime, type PhotoDateSource } from "@/lib/photo-date";
 import {
   isUuid,
@@ -17,6 +17,8 @@ import {
 } from "@/lib/photos";
 import { normalizeTagList, tagSlug } from "@/lib/tags";
 import { audit } from "@/server/audit";
+import { isFeatureEnabled } from "@/server/features";
+import { createNotifications, notificationAudience } from "@/server/notifications";
 import { IMMUTABLE_IMAGE_CACHE_CONTROL, deleteObject, headObjectSize, presignPut } from "@/server/storage";
 import { appTz, type Caller } from "./read";
 
@@ -148,6 +150,40 @@ export async function confirmPhotoUpload(c: Caller, id: string, tagNames: string
     if (!done.length) throw new PhotoError("This upload is no longer available. Upload the photo again.");
     await setTags(tx, id, names, c.memberId);
   });
+  await notifyPhotoUpload(c.memberId, id);
+}
+
+/** Uploads by one member this close together are announced as one notification ("added 12 photos"). */
+const UPLOAD_BATCH_MS = 10 * 60_000;
+
+/**
+ * `photo_upload` for members whose email or push mode is "All", only while the gallery is on. A member who already
+ * has an undelivered upload notification from the same uploader in the last 10 minutes gets no second one.
+ * Best effort: never throws.
+ */
+async function notifyPhotoUpload(uploaderId: string, photoId: string): Promise<void> {
+  try {
+    if (!(await isFeatureEnabled("gallery"))) return;
+    const audience = await notificationAudience({ officersOnly: false, allModeOnly: true, exclude: [uploaderId] });
+    if (!audience.length) return;
+    const pending = await getDb()
+      .select({ memberId: notifications.memberId })
+      .from(notifications)
+      .where(
+        and(
+          eq(notifications.kind, "photo_upload"),
+          eq(notifications.actorId, uploaderId),
+          isNull(notifications.dispatchedAt),
+          gt(notifications.createdAt, new Date(Date.now() - UPLOAD_BATCH_MS)),
+        ),
+      );
+    const has = new Set(pending.map((p) => p.memberId));
+    await createNotifications(
+      audience.filter((m) => !has.has(m)).map((memberId) => ({ memberId, kind: "photo_upload" as const, photoId, actorId: uploaderId })),
+    );
+  } catch (e) {
+    console.error("photo upload notification failed", e);
+  }
 }
 
 export type PhotoEdit = { title: string; takenAtLocal: string; tags: string[] };

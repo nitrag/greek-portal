@@ -515,11 +515,17 @@ export const notificationPrefs = pgTable(
     memberId: uuid("member_id")
       .primaryKey()
       .references(() => members.id),
-    mode: text("mode").notNull().default("weekly_digest"),
+    /** email notifications: participating ("My Activity") | all | off */
+    mode: text("mode").notNull().default("participating"),
+    /** push notifications on installed devices, same values as `mode` */
+    pushMode: text("push_mode").notNull().default("participating"),
+    /** "Send Weekly Digest email"; only members who have signed in at least once receive it */
+    weeklyDigest: boolean("weekly_digest").notNull().default(true),
     lastDigestAt: ts("last_digest_at"),
   },
   (t) => [
-    check("notification_prefs_mode_chk", sql`${t.mode} in ('instant','weekly_digest','mentions_only','off')`),
+    check("notification_prefs_mode_chk", sql`${t.mode} in ('participating','all','off')`),
+    check("notification_prefs_push_mode_chk", sql`${t.pushMode} in ('participating','all','off')`),
   ],
 );
 
@@ -533,16 +539,86 @@ export const notifications = pgTable(
     kind: text("kind").notNull(),
     threadId: uuid("thread_id").references(() => threads.id),
     postId: uuid("post_id").references(() => posts.id),
-    /** photo_comment notifications point at a gallery photo instead of a thread */
+    /** photo_comment / photo_upload notifications point at a gallery photo instead of a thread */
     photoId: uuid("photo_id").references(() => photos.id),
+    photoCommentId: uuid("photo_comment_id").references(() => photoComments.id),
+    eventId: uuid("event_id").references((): AnyPgColumn => events.id),
     actorId: uuid("actor_id").references(() => members.id),
     createdAt: createdAt(),
     readAt: ts("read_at"),
+    /** first delivery handled by the notify cron (whatever the outcome) */
+    dispatchedAt: ts("dispatched_at"),
+    pushedAt: ts("pushed_at"),
+    emailedAt: ts("emailed_at"),
+    /** listed in a morning summary email */
+    summarizedAt: ts("summarized_at"),
   },
   (t) => [
-    check("notifications_kind_chk", sql`${t.kind} in ('mention','reply','announcement','photo_comment')`),
+    check(
+      "notifications_kind_chk",
+      sql`${t.kind} in ('mention','mention_all','reply','watched_reply','announcement','new_thread','photo_comment','photo_upload','event','event_cancelled')`,
+    ),
     index("notifications_member_idx").on(t.memberId, t.createdAt),
+    index("notifications_undispatched_idx").on(t.createdAt).where(sql`${t.dispatchedAt} is null`),
+    index("notifications_fallback_idx").on(t.pushedAt).where(sql`${t.emailedAt} is null and ${t.readAt} is null`),
   ],
+);
+
+export const threadSubscriptions = pgTable(
+  "thread_subscriptions",
+  {
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    state: text("state").notNull().default("subscribed"),
+    reason: text("reason").notNull(),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.memberId, t.threadId] }),
+    check("thread_subscriptions_state_chk", sql`${t.state} in ('subscribed','unsubscribed')`),
+    check("thread_subscriptions_reason_chk", sql`${t.reason} in ('author','replied','mentioned','manual')`),
+    index("thread_subscriptions_thread_idx").on(t.threadId),
+  ],
+);
+
+/** What a member has opened (threads, photos, events): marks matching notifications read. */
+export const memberReads = pgTable(
+  "member_reads",
+  {
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    targetType: text("target_type").notNull(),
+    targetId: uuid("target_id").notNull(),
+    readAt: ts("read_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.memberId, t.targetType, t.targetId] }),
+    check("member_reads_type_chk", sql`${t.targetType} in ('thread','photo','event')`),
+  ],
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+    lastUsedAt: ts("last_used_at"),
+    failureCount: integer("failure_count").notNull().default(0),
+  },
+  (t) => [index("push_subscriptions_member_idx").on(t.memberId)],
 );
 
 export const emailQueue = pgTable(
@@ -550,9 +626,13 @@ export const emailQueue = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     toEmail: text("to_email").notNull(),
-    subject: text("subject").notNull(),
-    bodyHtml: text("body_html").notNull(),
-    bodyText: text("body_text").notNull(),
+    /** empty for notification emails: rendered from `notification_id` when sent */
+    subject: text("subject"),
+    bodyHtml: text("body_html"),
+    bodyText: text("body_text"),
+    notificationId: uuid("notification_id").references(() => notifications.id, { onDelete: "cascade" }),
+    /** extra SMTP headers, e.g. List-Unsubscribe */
+    headers: jsonb("headers").$type<Record<string, string>>(),
     status: text("status").notNull().default("queued"),
     attempts: integer("attempts").notNull().default(0),
     lastError: text("last_error"),
@@ -561,8 +641,10 @@ export const emailQueue = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    check("email_queue_status_chk", sql`${t.status} in ('queued','sent','failed')`),
+    check("email_queue_status_chk", sql`${t.status} in ('queued','sent','failed','skipped')`),
+    check("email_queue_body_chk", sql`${t.notificationId} is not null or (${t.subject} is not null and ${t.bodyHtml} is not null and ${t.bodyText} is not null)`),
     index("email_queue_status_idx").on(t.status, t.sendAfter),
+    index("email_queue_notification_idx").on(t.notificationId),
   ],
 );
 

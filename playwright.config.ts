@@ -1,3 +1,4 @@
+import webpush from "web-push";
 import { config as loadEnv } from "dotenv";
 import { defineConfig, devices } from "@playwright/test";
 import { testDatabaseUrl } from "./scripts/test-db";
@@ -7,6 +8,8 @@ loadEnv({ path: [".env.local", ".env"], quiet: true });
 
 const PORT = 3101;
 const BASE_URL = `http://localhost:${PORT}`;
+
+const testVapid = webpush.generateVAPIDKeys();
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -30,6 +33,10 @@ export default defineConfig({
       BETTER_AUTH_URL: BASE_URL,
       NEXT_DIST_DIR: ".next-e2e",
       GEOCODER: "fake",
+      // push on, with a throwaway key pair (the test database is fresh each run)
+      VAPID_PUBLIC_KEY: testVapid.publicKey,
+      VAPID_PRIVATE_KEY: testVapid.privateKey,
+      VAPID_SUBJECT: "https://example.com",
       // the fixtures use canonical headers: ignore any local config/import-columns.json
       IMPORT_COLUMNS_PATH: "tests/fixtures/import-columns.canonical.json",
       S3_BUCKET: "greek-uploads-test",

@@ -1,4 +1,6 @@
-import { getMemberWithEmails, getNotificationMode } from "@/server/members";
+import { getMemberWithEmails, getNotificationPrefs } from "@/server/members";
+import { vapidPublicKey } from "@/server/push";
+import { PushSettings } from "@/components/push-settings";
 import { isFeatureEnabled } from "@/server/features";
 import { requireMember } from "@/server/authz";
 import Link from "next/link";
@@ -14,7 +16,7 @@ export const metadata = { title: "Profile" };
 
 export default async function ProfilePage() {
   const m = await requireMember();
-  const [data, mode] = await Promise.all([getMemberWithEmails(m.member.id), getNotificationMode(m.member.id)]);
+  const [data, prefs] = await Promise.all([getMemberWithEmails(m.member.id), getNotificationPrefs(m.member.id)]);
   const mapEnabled = await isFeatureEnabled("map");
   const a = data!.member;
   const s = (v: string | null) => v ?? "";
@@ -69,9 +71,11 @@ export default async function ProfilePage() {
           showEmail: a.showEmail,
           showPhone: a.showPhone,
           showAddressText: a.showAddressText,
-          notificationMode: mode,
+          notificationMode: prefs.mode,
+          weeklyDigest: prefs.weeklyDigest,
         }}
       />
+      <PushSettings vapidKey={vapidPublicKey()} pushMode={prefs.pushMode} />
     </div>
   );
 }

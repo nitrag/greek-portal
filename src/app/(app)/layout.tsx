@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { needsSetup } from "@/server/setup";
 import Link from "next/link";
@@ -5,6 +6,11 @@ import { isOfficer, requireMember } from "@/server/authz";
 import type { NavItem } from "@/components/nav-links";
 import { HeaderBar } from "@/components/header-bar";
 import { NotificationBell } from "@/components/notification-bell";
+import { PushPrompt } from "@/components/push-prompt";
+import { PUSH_PROMPT_COOKIE } from "@/lib/push";
+import { PushSync } from "@/components/push-sync";
+import { pushConfigured, vapidPublicKey } from "@/server/push";
+import { Suspense } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { getBranding } from "@/server/branding";
 import { getFeatureFlags } from "@/server/features";
@@ -43,6 +49,10 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         <div className="h-1 bg-gradient-to-r from-brand-accent to-brand-primary" />
       </header>
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6">{children}</main>
+      <Suspense>
+        <PushSync enabled={pushConfigured()} />
+      </Suspense>
+      {!(await cookies()).has(PUSH_PROMPT_COOKIE) && <PushPrompt vapidKey={vapidPublicKey()} />}
     </div>
   );
 }

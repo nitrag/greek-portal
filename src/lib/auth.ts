@@ -18,6 +18,11 @@ export const auth = betterAuth({
   database: drizzleAdapter(getDb(), { provider: "pg", schema }),
   secret: process.env.BETTER_AUTH_SECRET,
   baseURL: process.env.BETTER_AUTH_URL,
+  // development only: let a phone (LAN address or https tunnel) sign in, see DEV_ORIGINS in next.config.ts
+  trustedOrigins:
+    process.env.NODE_ENV === "production"
+      ? []
+      : (process.env.DEV_ORIGINS ?? "").split(",").map((h) => h.trim()).filter(Boolean).flatMap((h) => [`http://${h}`, `https://${h}`, `http://${h}:*`]),
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.request && SEND_PATHS.has(ctx.path)) throw new APIError("FORBIDDEN", { message: "Use the sign-in form." });

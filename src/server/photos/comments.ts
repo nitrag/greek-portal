@@ -1,28 +1,18 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { members, memberEmails, notificationPrefs, notifications, photoComments, photos } from "@/db/schema";
-import { DEFAULT_NOTIFICATION_MODE } from "@/lib/notification-modes";
+import { photoComments, photos } from "@/db/schema";
 import { isUuid, MAX_COMMENT_LENGTH } from "@/lib/photos";
 import { audit } from "@/server/audit";
-import { nameSql } from "@/server/discussion/read";
-import { enqueueEmails } from "@/server/email";
-import { getBranding } from "@/server/branding";
 import { isFeatureEnabled } from "@/server/features";
+import { createNotifications, notificationAudience } from "@/server/notifications";
+import { markViewed } from "@/server/reads";
 import { PhotoError } from "./write";
 import type { Caller } from "./read";
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const baseUrl = () => (process.env.BETTER_AUTH_URL || "http://localhost:3100").replace(/\/$/, "");
 
 /** Mark the caller's notifications about a photo as read (they opened it). Returns how many changed. */
 export async function markPhotoNotificationsRead(c: Caller, photoId: string): Promise<number> {
   if (!isUuid(photoId)) return 0;
-  const done = await getDb()
-    .update(notifications)
-    .set({ readAt: new Date() })
-    .where(and(eq(notifications.memberId, c.memberId), eq(notifications.photoId, photoId), sql`${notifications.readAt} is null`))
-    .returning({ id: notifications.id });
-  return done.length;
+  return markViewed(c, "photo", photoId);
 }
 
 /** Add a flat plain-text comment, then notify the photo's owner and earlier commenters. */
@@ -69,9 +59,8 @@ export async function setCommentHidden(c: Caller, commentId: string, hidden: boo
 }
 
 /**
- * In-app notification + email for everyone involved with a photo except the commenter: the owner and
- * earlier commenters. A photo comment counts as a mention: email goes to everyone whose mode is not `off`.
- * Best effort: never throws.
+ * In-app notification for everyone involved with a photo except the commenter: the owner and earlier commenters.
+ * Delivery (push, then email) happens in the notify cron. Best effort: never throws.
  */
 export async function notifyPhotoComment(i: {
   photo: { id: string; title: string; ownerId: string };
@@ -81,44 +70,11 @@ export async function notifyPhotoComment(i: {
   audience: string[];
 }): Promise<void> {
   try {
-    if (!(await isFeatureEnabled("gallery"))) return; // no in-app or email notifications while the gallery is off
-    const db = getDb();
-    const ids = [...new Set(i.audience)].filter((id) => id !== i.actorId);
-    if (!ids.length) return;
-    const eligible = await db.select({ id: members.id }).from(members).where(and(inArray(members.id, ids), eq(members.status, "active")));
-    const rIds = eligible.map((e) => e.id);
-    if (!rIds.length) return;
-    await db.insert(notifications).values(rIds.map((memberId) => ({ memberId, kind: "photo_comment", photoId: i.photo.id, actorId: i.actorId })));
-
-    const prefs = new Map((await db.select().from(notificationPrefs).where(inArray(notificationPrefs.memberId, rIds))).map((p) => [p.memberId, p.mode]));
-    const emails = new Map<string, string>();
-    const rows = await db
-      .select({ memberId: memberEmails.memberId, email: memberEmails.email })
-      .from(memberEmails)
-      .where(inArray(memberEmails.memberId, rIds))
-      .orderBy(sql`${memberEmails.isPrimary} desc, (${memberEmails.kind} = 'login') desc`, asc(memberEmails.email));
-    for (const r of rows) if (!emails.has(r.memberId)) emails.set(r.memberId, r.email);
-    const { siteName } = await getBranding();
-    const [actor] = await db.select({ name: nameSql }).from(members).where(eq(members.id, i.actorId));
-    const actorName = actor?.name ?? "Someone";
-    const label = i.photo.title.trim() || "a photo";
-    const url = `${baseUrl()}/gallery?photo=${i.photo.id}`;
-    const excerpt = i.body.replace(/\s+/g, " ").slice(0, 300);
-
-    const mails = rIds.flatMap((id) => {
-      const to = emails.get(id);
-      if (!to || (prefs.get(id) ?? DEFAULT_NOTIFICATION_MODE) === "off") return [];
-      const what = id === i.photo.ownerId ? `${actorName} commented on your photo` : `${actorName} also commented on a photo you commented on`;
-      return [
-        {
-          to,
-          subject: `New comment on ${i.photo.title.trim() ? `"${i.photo.title.trim()}"` : "a gallery photo"}`,
-          text: `${what}${i.photo.title.trim() ? ` "${label}"` : ""}.\n\n${excerpt}\n\nView it: ${url}\n\nYou can change email notifications in your profile.\n\n${siteName}`,
-          html: `<p>${esc(what)}${i.photo.title.trim() ? ` <strong>${esc(label)}</strong>` : ""}.</p><blockquote style="color:#444;border-left:3px solid #ccc;margin:0;padding-left:12px">${esc(excerpt)}</blockquote><p><a href="${esc(url)}">View the photo</a></p><p style="color:#666;font-size:12px">You can change email notifications in your profile. Sent by ${esc(siteName)}.</p>`,
-        },
-      ];
-    });
-    await enqueueEmails(mails);
+    if (!(await isFeatureEnabled("gallery"))) return; // no notifications while the gallery is off
+    const ids = await notificationAudience({ officersOnly: false, ids: i.audience, exclude: [i.actorId] });
+    await createNotifications(
+      ids.map((memberId) => ({ memberId, kind: "photo_comment" as const, photoId: i.photo.id, photoCommentId: i.commentId, actorId: i.actorId })),
+    );
   } catch (e) {
     console.error("photo comment notification failed", e);
   }

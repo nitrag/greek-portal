@@ -14,7 +14,9 @@ export function Markdown({ children }: { children: string }) {
         urlTransform={(url) => (url.startsWith("mention:") ? url : defaultUrlTransform(url))}
         components={{
           a: ({ href, children: kids }) =>
-            href?.startsWith("mention:") ? (
+            href === "mention:all" ? (
+              <span className="mention-chip">{kids}</span>
+            ) : href?.startsWith("mention:") ? (
               <Link href={`/members/${href.slice("mention:".length)}`} className="mention-chip">
                 {kids}
               </Link>

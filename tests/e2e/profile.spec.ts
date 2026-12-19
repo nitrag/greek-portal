@@ -6,14 +6,18 @@ test("profile settings persist and cannot escalate role", async ({ browser }) =>
   await page.goto("/profile");
   await expect(page.getByLabel(/role/i)).toHaveCount(0);
 
-  // four exclusive options; Weekly summary is the default
-  await expect(page.getByRole("group", { name: "Email notifications" }).getByRole("radio")).toHaveCount(4);
-  await expect(page.getByLabel(/Weekly summary/)).toBeChecked();
+  // three exclusive options; My Activity is the default; the Weekly Digest is its own checkbox, on by default
+  await expect(page.getByRole("group", { name: "Email notifications" }).getByRole("radio")).toHaveCount(3);
+  await expect(page.getByRole("radio", { name: /^My Activity/ })).toBeChecked();
+  await expect(page.getByLabel("Send Weekly Digest email")).toBeChecked();
+  // a browser tab (not the installed app) only gets the Home Screen hint for push
+  await expect(page.getByText(/Add this site to your Home Screen to get push notifications/)).toBeVisible();
 
   await page.getByLabel("Preferred name").fill("Maxwell");
   await page.getByLabel("Show my phone numbers to other members").check();
   await page.getByLabel("Show my email to other members").uncheck();
   await page.getByRole("radio", { name: /^None/ }).check();
+  await page.getByLabel("Send Weekly Digest email").uncheck();
   // tamper: inject a role field the UI never offers
   await page.evaluate(() => {
     const f = document.querySelector("form")!;
@@ -33,6 +37,13 @@ test("profile settings persist and cannot escalate role", async ({ browser }) =>
   await expect(page.getByLabel("Show my phone numbers to other members")).toBeChecked();
   await expect(page.getByLabel("Show my email to other members")).not.toBeChecked();
   await expect(page.getByRole("radio", { name: /^None/ })).toBeChecked();
+  await expect(page.getByLabel("Send Weekly Digest email")).not.toBeChecked();
+
+  // restore the defaults for other specs
+  await page.getByRole("radio", { name: /^My Activity/ }).check();
+  await page.getByLabel("Send Weekly Digest email").check();
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByText("Profile saved")).toBeVisible();
 
   // still just a member: admin area bounces
   await page.goto("/admin/members");
