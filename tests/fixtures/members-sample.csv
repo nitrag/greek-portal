@@ -1,0 +1,7 @@
+external_id,member_number,national_number,status,salutation,first_name,middle_name,last_name,preferred_name,joined_on,graduated_on,birthdate,street,city,state,postal_code,country,phone,work_phone,mobile,email,work_email,alternate_email
+003FAKE000000001AAA,B1001,1001,Active,Mr.,Alex,Q,Testperson,,9/1/98,5/15/02,3/4/80,1 Example Way,Atlanta,GA,30303,USA,404-555-0101,,404-555-0102,alex.testperson@example.com,alex@work.example.com,
+003FAKE000000002AAA,B1002,1002,Active,Dr.,Blair,,Sampleton,,2005-01-15,2009-05-10,7/22/87,22 Demo Street,Savannah,GA,31401,USA,912-555-0103,,,blair.sampleton@example.com,,blair.alt@example.org
+003FAKE000000003AAA,B1003,1003,Deceased,Mr.,Casey,R,Fakeman,,8/20/70,6/1/74,,,,,,USA,,,,,,
+003FAKE000000004AAA,B1004,1004,Active,,Dana,,Invented,,10/5/15,5/20/19,1/1/97,300 Placeholder Ave,Macon,GA,31201,USA,,,478-555-0104,dana.invented@example.com,,
+,B1005,1005,Active,,Alex,,Testperson,,9/3/98,,,,,,,,,,,another.alex@example.com,,
+003FAKE000000006AAA,B1006,1006,Inactive,,Eli,,Conflicto,,2/2/10,,,,,,,,,,,alex.testperson@example.com,,

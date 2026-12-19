@@ -1,0 +1,10 @@
+{
+  "external_id": "Record Id",
+  "first_name": "Given Name",
+  "last_name": "Surname",
+  "status": "Membership Status",
+  "joined_on": "Joined",
+  "graduated_on": "Graduated",
+  "postal_code": "Postcode",
+  "email": "Contact Email"
+}
