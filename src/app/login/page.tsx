@@ -3,6 +3,7 @@ import { needsSetup } from "@/server/setup";
 import { resolveMember } from "@/server/authz";
 import { BrandLogo } from "@/components/brand-logo";
 import { getBranding } from "@/server/branding";
+import { captchaConfig } from "@/server/captcha";
 import { LoginForm } from "./login-form";
 
 export const metadata = { title: "Sign in" };
@@ -29,7 +30,7 @@ export default async function LoginPage() {
           )}
           <p className="text-sm text-gray-600">Sign in with an emailed link or code. No password needed.</p>
         </div>
-        <LoginForm />
+        <LoginForm captcha={captchaConfig()} />
       </div>
     </main>
   );
