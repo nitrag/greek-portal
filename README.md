@@ -68,6 +68,8 @@ Real process environment variables override `.env` files. See `.env.example` for
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE` | Outgoing email | Mailpit on `localhost:1025` |
 | `MAIL_FROM` | From address | `no-reply@localhost` |
 | `SETUP_TOKEN` | If set, `/setup` also requires it (recommended for public deployments) | Unset: no token |
+| `TURNSTILE_SECRET_KEY`, `TURNSTILE_SITE_KEY` | Cloudflare Turnstile bot check on the login form | Off unless both are set. Verified server-side before the sign-in email is sent (and before the rate limit counts the request) |
+| `TURNSTILE_APPEARANCE` | Turnstile widget appearance: `interaction-only`, `always` or `execute` | `interaction-only`: invisible unless Cloudflare needs a click. For the least friction also pick the Invisible widget mode in the Cloudflare dashboard |
 | `CRON_SECRET` | Bearer token for `/api/cron/*` | Required for the cron routes |
 | `EAGER_DRAIN_EMAIL` | `true` sends queued email right after the request that queued it | Off: production email waits for `/api/cron/email`. Turn on for hosts with daily-only crons (Vercel Hobby) |
 | `APP_TIMEZONE` | Timezone for events and the digest | `America/New_York` |

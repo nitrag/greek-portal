@@ -36,6 +36,8 @@ export default defineConfig({
       // the suite signs the same few addresses in constantly
       SIGNIN_LIMIT_EMAIL: "1000",
       SIGNIN_LIMIT_IP: "1000",
+      // a local .env may enable Turnstile; the suite cannot solve it
+      TURNSTILE_SECRET_KEY: "",
     },
   },
 });

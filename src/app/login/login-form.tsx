@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { authClient } from "@/lib/auth-client";
+import { Turnstile, type TurnstileHandle } from "@/components/turnstile";
+import type { TurnstileClientConfig } from "@/server/turnstile";
 import { requestSignInAction } from "./actions";
 
 const CODE_LENGTH = 6;
@@ -16,7 +18,7 @@ function isStandalone() {
 
 const noopSubscribe = () => () => {};
 
-export function LoginForm() {
+export function LoginForm({ turnstile }: { turnstile?: TurnstileClientConfig | null }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -31,6 +33,7 @@ export function LoginForm() {
   const [resent, setResent] = useState(false);
   const standalone = useSyncExternalStore(noopSubscribe, isStandalone, () => false);
   const verifyingRef = useRef(false);
+  const captcha = useRef<TurnstileHandle>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -42,9 +45,19 @@ export function LoginForm() {
   async function send(): Promise<boolean> {
     setSending(true);
     setError("");
-    const res = await requestSignInAction({ email: email.trim().toLowerCase(), name: name.trim() || undefined }).catch(
+    let turnstileToken: string | undefined;
+    if (turnstile) {
+      turnstileToken = (await captcha.current?.token()) ?? undefined;
+      if (!turnstileToken) {
+        setSending(false);
+        setError("Could not confirm you are not a bot. Reload the page and try again.");
+        return false;
+      }
+    }
+    const res = await requestSignInAction({ email: email.trim().toLowerCase(), name: name.trim() || undefined, turnstileToken }).catch(
       () => ({ ok: false as const, error: "Could not send the email. Try again." }),
     );
+    if (turnstile) captcha.current?.reset(); // tokens are single-use: get a fresh one for "Resend email"
     setSending(false);
     if (!res.ok) {
       setError(res.error);
@@ -103,7 +116,15 @@ export function LoginForm() {
     if (digits.length === CODE_LENGTH) void verify(digits);
   }
 
-  if (step === "code") {
+  // The widget stays mounted on both steps so "Resend email" has a token too.
+  return (
+    <>
+      {step === "code" ? renderCode() : renderEmail()}
+      {turnstile && <Turnstile ref={captcha} siteKey={turnstile.siteKey} appearance={turnstile.appearance} action="login" />}
+    </>
+  );
+
+  function renderCode() {
     return (
       <div className="space-y-4 text-center">
         <h2 className="text-lg font-semibold">Check your email</h2>
@@ -169,28 +190,30 @@ export function LoginForm() {
     );
   }
 
-  return (
-    <form onSubmit={onSubmit} className="space-y-4">
-      <div>
-        <label htmlFor="email" className="label">
-          Email address
-        </label>
-        <input id="email" type="email" required autoComplete="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} />
-      </div>
-      <div>
-        <label htmlFor="name" className="label">
-          Your name <span className="font-normal text-gray-400">(only needed if this is your first time)</span>
-        </label>
-        <input id="name" className="input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
-      </div>
-      {error && (
-        <p className="text-sm text-danger" role="alert">
-          {error}
-        </p>
-      )}
-      <button type="submit" className="btn-primary w-full" disabled={sending}>
-        {sending ? "Sending…" : "Email me a sign-in link"}
-      </button>
-    </form>
-  );
+  function renderEmail() {
+    return (
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="email" className="label">
+            Email address
+          </label>
+          <input id="email" type="email" required autoComplete="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div>
+          <label htmlFor="name" className="label">
+            Your name <span className="font-normal text-gray-400">(only needed if this is your first time)</span>
+          </label>
+          <input id="name" className="input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        {error && (
+          <p className="text-sm text-danger" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="btn-primary w-full" disabled={sending}>
+          {sending ? "Sending…" : "Email me a sign-in link"}
+        </button>
+      </form>
+    );
+  }
 }
