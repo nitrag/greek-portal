@@ -259,7 +259,7 @@ export default function MemberMap({
   const filtersActive = Boolean(query || year || city);
 
   return (
-    <div className="-mx-4 -my-6 flex h-[calc(100dvh-7.5rem)] min-h-[420px] flex-col sm:mx-0 sm:my-0 sm:h-[calc(100dvh-9rem)] sm:overflow-hidden sm:rounded-lg sm:border sm:border-gray-200">
+    <div className="isolate -mx-4 -my-6 flex h-[calc(100dvh-7.5rem)] min-h-[420px] flex-col sm:mx-0 sm:my-0 sm:h-[calc(100dvh-9rem)] sm:overflow-hidden sm:rounded-lg sm:border sm:border-gray-200">
       {notice}
       <div className="relative z-10 border-b border-gray-200 bg-white px-3 py-2">
         <div className="flex items-center gap-2">
