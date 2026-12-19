@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { requireMember } from "@/server/authz";
+import { pushConfigured, removePushSubscription, savePushSubscription, sendPush } from "@/server/push";
 import { confirmAvatar, createAvatarUploadSlot, removeAvatar, type AvatarUploadSlot } from "@/server/avatars";
-import { updateOwnProfile, type ActionResult } from "@/server/members";
+import { setPushMode, updateOwnProfile, type ActionResult } from "@/server/members";
 import { scheduleGeocoding } from "@/server/geocode/schedule";
 
 export async function saveProfile(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
@@ -35,4 +37,47 @@ export async function removeAvatarAction(): Promise<{ ok: true }> {
   revalidatePath("/profile");
   revalidatePath(`/members/${m.member.id}`);
   return { ok: true };
+}
+
+/* ---------------- push notifications (installed app) ---------------- */
+
+type Result = { ok: true } | { ok: false; error: string };
+
+export async function subscribePushAction(sub: unknown): Promise<Result> {
+  const m = await requireMember();
+  if (!pushConfigured()) return { ok: false, error: "Push notifications aren't set up on this server." };
+  try {
+    await savePushSubscription(m.member.id, sub, (await headers()).get("user-agent"));
+  } catch {
+    return { ok: false, error: "This device's push service isn't supported." };
+  }
+  return { ok: true };
+}
+
+export async function unsubscribePushAction(endpoint: string): Promise<Result> {
+  const m = await requireMember();
+  await removePushSubscription(m.member.id, String(endpoint ?? ""));
+  return { ok: true };
+}
+
+export async function setPushModeAction(mode: string): Promise<Result> {
+  const m = await requireMember();
+  try {
+    await setPushMode(m.member.id, mode);
+  } catch {
+    return { ok: false, error: "Choose one of the options." };
+  }
+  revalidatePath("/profile");
+  return { ok: true };
+}
+
+export async function sendTestPushAction(): Promise<Result> {
+  const m = await requireMember();
+  const ok = await sendPush(m.member.id, {
+    title: "Test notification",
+    body: "Push notifications are working on this device.",
+    url: "/profile",
+    tag: "test",
+  });
+  return ok ? { ok: true } : { ok: false, error: "No device accepted the test. Turn notifications off and on again." };
 }

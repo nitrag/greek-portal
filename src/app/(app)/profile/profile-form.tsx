@@ -29,6 +29,7 @@ export type ProfileValues = {
   showPhone: boolean;
   showAddressText: boolean;
   notificationMode: string;
+  weeklyDigest: boolean;
 };
 
 
@@ -157,11 +158,19 @@ export function ProfileForm({ v, mapEnabled = true }: { v: ProfileValues; mapEna
                   {o.label}
                   {o.value === DEFAULT_NOTIFICATION_MODE && <span className="font-normal text-gray-500"> (default)</span>}
                 </span>
-                <span className="block text-gray-500">{o.hint}</span>
+                {o.hint && <span className="block text-gray-500">{o.hint}</span>}
               </span>
             </label>
           ))}
         </fieldset>
+        <div className="mt-4 border-t border-gray-100 pt-4">
+          <Check
+            name="weeklyDigest"
+            label="Send Weekly Digest email"
+            hint="A weekly summary of new discussion threads, photos added, events and more."
+            checked={v.weeklyDigest}
+          />
+        </div>
       </section>
       <div className="flex items-center gap-4">
         <SubmitButton>Save profile</SubmitButton>

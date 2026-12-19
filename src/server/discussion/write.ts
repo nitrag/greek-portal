@@ -1,10 +1,12 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Db, type Tx } from "@/db";
-import { members, attachments, channels, mentions, notifications, postRevisions, posts, reactions, threadReads, threadRevisions, threads } from "@/db/schema";
-import { parseMentions } from "@/lib/mentions";
+import { members, attachments, channels, mentions, postRevisions, posts, reactions, threadReads, threadRevisions, threads } from "@/db/schema";
+import { mentionsAll, parseMentions } from "@/lib/mentions";
 import { audit } from "@/server/audit";
 import { commitAttachments, prepareAttachments, removeAttachments } from "./attachments";
 import { notifyForPost } from "./notify";
+import { autoSubscribe } from "./subscriptions";
+import { markViewed } from "@/server/reads";
 import { getChannel, isUuid } from "./read";
 import {
   canSeePost,
@@ -111,18 +113,19 @@ export async function createThread(c: Caller, input: NewThreadInput): Promise<{ 
     const targets = await mentionTargets(tx, body, restricted, c.memberId);
     if (targets.length) await tx.insert(mentions).values(targets.map((memberId) => ({ postId: p.id, memberId })));
     await tx.insert(threadReads).values({ memberId: c.memberId, threadId: t.id });
+    await autoSubscribe(tx, t.id, [c.memberId], "author");
+    await autoSubscribe(tx, t.id, targets, "mentioned");
     return { threadId: t.id, postId: p.id, targets };
   });
 
   await notifyForPost({
     thread: { id: threadId, title, type },
     postId,
-    body,
     actorId: c.memberId,
     officersOnly: restricted,
-    isNewThread: true,
+    event: "new_thread",
     mentionedIds: targets,
-    replyToIds: [],
+    mentionAll: c.isOfficer && mentionsAll(body),
   });
   return { threadId };
 }
@@ -140,12 +143,10 @@ export async function reply(
 
   // One level of nesting: replying to a reply attaches to that reply's parent.
   let parentId: string | null = null;
-  let parentAuthor: string | null = null;
   if (input.parentPostId) {
     if (!isUuid(input.parentPostId)) throw new DiscussionError("Post not found.");
     const [parent] = await db.select().from(posts).where(and(eq(posts.id, input.parentPostId), eq(posts.threadId, thread.id)));
     if (!parent || !canSeePost(c, parent)) throw new DiscussionError("The post you are replying to no longer exists.");
-    parentAuthor = parent.authorId;
     parentId = parent.isOpening ? null : (parent.parentPostId ?? parent.id);
   }
 
@@ -165,18 +166,20 @@ export async function reply(
       .insert(threadReads)
       .values({ memberId: c.memberId, threadId: thread.id })
       .onConflictDoUpdate({ target: [threadReads.memberId, threadReads.threadId], set: { lastReadAt: new Date() } });
+    // replying (re)subscribes the replier, as on GitHub; mentioned members are subscribed unless they opted out
+    await autoSubscribe(tx, thread.id, [c.memberId], "replied", { resubscribe: true });
+    await autoSubscribe(tx, thread.id, targets, "mentioned");
     return { postId: p.id, targets };
   });
 
   await notifyForPost({
     thread: { id: thread.id, title: thread.title, type: thread.type, hidden: thread.hidden },
     postId,
-    body,
     actorId: c.memberId,
     officersOnly: restricted,
-    isNewThread: false,
+    event: "reply",
     mentionedIds: targets,
-    replyToIds: [thread.authorId, ...(parentAuthor ? [parentAuthor] : [])],
+    mentionAll: c.isOfficer && mentionsAll(body),
   });
   return { postId };
 }
@@ -227,19 +230,21 @@ export async function editPost(
     const toRemove = current.filter((id) => !next.includes(id));
     if (toAdd.length) await tx.insert(mentions).values(toAdd.map((memberId) => ({ postId: post.id, memberId })));
     if (toRemove.length) await tx.delete(mentions).where(and(eq(mentions.postId, post.id), inArray(mentions.memberId, toRemove)));
+    await autoSubscribe(tx, thread.id, toAdd, "mentioned");
     return toAdd;
   });
 
-  if (added.length) {
+  // only an officer's edit that newly adds @all notifies everyone
+  const addedAll = c.isOfficer && mentionsAll(body) && !mentionsAll(post.body);
+  if (added.length || addedAll) {
     await notifyForPost({
       thread: { id: thread.id, title: title ?? thread.title, type: thread.type, hidden: thread.hidden },
       postId: post.id,
-      body,
       actorId: c.memberId,
       officersOnly: restricted,
-      isNewThread: false,
+      event: "edit",
       mentionedIds: added,
-      replyToIds: [],
+      mentionAll: addedAll,
     });
   }
 }
@@ -268,10 +273,7 @@ export async function markRead(c: Caller, threadId: string): Promise<void> {
     .insert(threadReads)
     .values({ memberId: c.memberId, threadId: thread.id, lastReadAt: now })
     .onConflictDoUpdate({ target: [threadReads.memberId, threadReads.threadId], set: { lastReadAt: now } });
-  await db
-    .update(notifications)
-    .set({ readAt: now })
-    .where(and(eq(notifications.memberId, c.memberId), eq(notifications.threadId, thread.id), sql`${notifications.readAt} is null`));
+  await markViewed(c, "thread", thread.id);
 }
 
 /* ---------------- moderation (officers only) ---------------- */

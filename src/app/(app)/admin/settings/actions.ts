@@ -6,6 +6,8 @@ import { requireOfficer } from "@/server/authz";
 import { brandingInputSchema } from "@/lib/branding";
 import { confirmIcon, confirmLogo, createIconUploadSlots, createLogoUploadSlot, removeIcon, removeLogo, setBranding, type IconUploadSlots, type LogoUploadSlot } from "@/server/branding";
 import { setFeatureFlags } from "@/server/features";
+import { notificationSettingsSchema } from "@/lib/notification-settings";
+import { setNotificationSettings } from "@/server/notification-settings";
 import type { ActionResult } from "@/server/members";
 
 export async function saveFeatureFlags(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
@@ -13,6 +15,15 @@ export async function saveFeatureFlags(_prev: ActionResult | null, formData: For
   const flags = Object.fromEntries(FEATURES.map((f) => [f.key, formData.get(f.key) === "on"]));
   await setFeatureFlags(m, flags);
   revalidatePath("/", "layout");
+  return { ok: true, message: "Settings saved" };
+}
+
+export async function saveNotificationSettings(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  const m = await requireOfficer();
+  const parsed = notificationSettingsSchema.safeParse({ emailFallbackMinutes: formData.get("emailFallbackMinutes") });
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the value." };
+  await setNotificationSettings(m, parsed.data);
+  revalidatePath("/admin/settings/notifications");
   return { ok: true, message: "Settings saved" };
 }
 

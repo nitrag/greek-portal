@@ -6,6 +6,7 @@ export default async function SettingsLayout({ children }: LayoutProps<"/admin/s
   const tabs = [
     { href: "/admin/settings/branding", label: "Branding" },
     { href: "/admin/settings/features", label: "Features" },
+    { href: "/admin/settings/notifications", label: "Notifications" },
   ];
   return (
     <div className="space-y-4">

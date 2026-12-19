@@ -9,8 +9,8 @@ import { EditablePost, HideControl, ReplyButton } from "@/components/discussion/
 import { ThreadBadges } from "@/components/discussion/thread-badges";
 import { LocalTime } from "@/components/local-time";
 import { appTz } from "@/lib/calendar";
-import { getThread, markRead, REACTION_EMOJI, requireCaller, type ThreadView } from "@/server/discussion";
-import { moderateAction, reactAction, replyAction } from "../../actions";
+import { getThread, getThreadSubscription, markRead, REACTION_EMOJI, requireCaller, type ThreadSubscriptionView, type ThreadView } from "@/server/discussion";
+import { moderateAction, reactAction, replyAction, threadSubscriptionAction } from "../../actions";
 
 type Post = ThreadView["posts"][number];
 
@@ -127,13 +127,53 @@ function PostCard({
   );
 }
 
-export default async function ThreadPage({ params }: PageProps<"/t/[id]">) {
+const REASON: Record<string, string> = {
+  author: "You're subscribed because you started this thread.",
+  replied: "You're subscribed because you replied.",
+  mentioned: "You're subscribed because you were mentioned.",
+  manual: "You're subscribed.",
+  all: "You're following every thread (notifications set to All).",
+};
+
+/** Subscribe / Unsubscribe, with why. From an email's unsubscribe link (`?unsubscribe=1`) it asks to confirm. */
+function SubscriptionControl({ threadId, sub, confirm, done }: { threadId: string; sub: ThreadSubscriptionView; confirm: boolean; done: boolean }) {
+  if (done && !sub.subscribed) {
+    return (
+      <p className="mb-3 rounded bg-gray-100 px-3 py-2 text-sm text-gray-700" role="status">
+        You&apos;ve unsubscribed from this thread. You&apos;ll still be notified if someone @mentions you.
+      </p>
+    );
+  }
+  if (confirm && sub.subscribed) {
+    return (
+      <form action={threadSubscriptionAction} className="mb-3 flex flex-wrap items-center gap-3 rounded border border-gray-200 bg-white px-3 py-2 text-sm">
+        <input type="hidden" name="threadId" value={threadId} />
+        <input type="hidden" name="subscribe" value="0" />
+        <input type="hidden" name="from" value="email" />
+        <span className="flex-1">Stop notifications about new replies in this thread?</span>
+        <button className="btn-primary">Unsubscribe</button>
+      </form>
+    );
+  }
+  return (
+    <form action={threadSubscriptionAction} className="flex items-center gap-2 text-xs text-gray-600">
+      <input type="hidden" name="threadId" value={threadId} />
+      <input type="hidden" name="subscribe" value={sub.subscribed ? "0" : "1"} />
+      <span>{sub.subscribed ? REASON[sub.reason ?? "manual"] : "You're not getting notifications about new replies."}</span>
+      <button className="btn-ghost !px-2 !py-1 text-xs">{sub.subscribed ? "Unsubscribe" : "Subscribe"}</button>
+    </form>
+  );
+}
+
+export default async function ThreadPage({ params, searchParams }: PageProps<"/t/[id]">) {
   const { id } = await params;
+  const sp = await searchParams;
   const caller = await requireCaller();
   const view = await getThread(caller, id);
   if (!view) notFound();
   const { thread, channel } = view;
   await markRead(caller, thread.id);
+  const sub = await getThreadSubscription(caller, thread.id);
 
   const opening = view.posts.find((p) => p.isOpening);
   const replies = view.posts.filter((p) => !p.isOpening);
@@ -177,6 +217,9 @@ export default async function ThreadPage({ params }: PageProps<"/t/[id]">) {
             </div>
           </details>
         )}
+      </div>
+      <div className="mb-3">
+        <SubscriptionControl threadId={thread.id} sub={sub} confirm={sp.unsubscribe === "1"} done={sp.unsubscribed === "1"} />
       </div>
       {thread.hidden && (
         <p className="mb-3 rounded bg-danger/10 px-3 py-2 text-sm text-danger">

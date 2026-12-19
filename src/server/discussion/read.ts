@@ -5,6 +5,7 @@ import type { AttachmentView } from "@/lib/attachments";
 import {
   members,
   channels,
+  events,
   notifications,
   photos,
   posts,
@@ -12,6 +13,7 @@ import {
   threadReads,
   threads,
 } from "@/db/schema";
+import { MENTION_ALL_ID } from "@/lib/mentions";
 import { attachmentsByPost } from "./attachments";
 import { threadVisibleSql, type Caller } from "./visibility";
 
@@ -227,9 +229,11 @@ export type ThreadView = NonNullable<Awaited<ReturnType<typeof getThread>>>;
 
 /* ---------------- mention suggestions ---------------- */
 
-export async function mentionSuggestions(_c: Caller, prefix: string, limit = 8) {
+export async function mentionSuggestions(c: Caller, prefix: string, limit = 8) {
   const q = prefix.trim();
   if (!q) return [];
+  // officers can notify everyone who can see the thread with @all
+  const everyone = c.isOfficer && "all".startsWith(q.toLowerCase()) ? [{ id: MENTION_ALL_ID, name: "all" }] : [];
   const pat = `${likeEscape(q)}%`;
   const rows = await getDb()
     .select({ id: members.id, name: nameSql })
@@ -248,12 +252,12 @@ export async function mentionSuggestions(_c: Caller, prefix: string, limit = 8) 
     )
     .orderBy(asc(members.lastName), asc(members.firstName))
     .limit(limit);
-  return rows;
+  return [...everyone, ...rows];
 }
 
 /* ---------------- search ---------------- */
 
-const MENTION_PG = "@\\[([^\\]]*)\\]\\([0-9a-fA-F-]{36}\\)";
+const MENTION_PG = "@\\[([^\\]]*)\\]\\((?:[0-9a-fA-F-]{36}|all)\\)";
 export const SEARCH_MARK_START = "«";
 export const SEARCH_MARK_END = "»";
 
@@ -303,6 +307,7 @@ export async function searchContent(c: Caller, q: string, limit = 30) {
 
 export async function listNotifications(c: Caller, limit = 50) {
   const photosOn = await isFeatureEnabled("gallery");
+  const calendarOn = await isFeatureEnabled("calendar");
   return getDb()
     .select({
       id: notifications.id,
@@ -312,36 +317,45 @@ export async function listNotifications(c: Caller, limit = 50) {
       threadId: notifications.threadId,
       postId: notifications.postId,
       photoId: notifications.photoId,
+      eventId: notifications.eventId,
       threadTitle: threads.title,
       photoTitle: photos.title,
+      eventTitle: events.title,
       actorName: nameSql,
     })
     .from(notifications)
     .leftJoin(threads, eq(threads.id, notifications.threadId))
     .leftJoin(channels, eq(channels.id, threads.channelId))
     .leftJoin(photos, and(eq(photos.id, notifications.photoId), eq(photos.status, "active")))
+    .leftJoin(events, eq(events.id, notifications.eventId))
     .leftJoin(members, eq(members.id, notifications.actorId))
-    .where(and(eq(notifications.memberId, c.memberId), visibleNotificationSql(c, photosOn)))
+    .where(and(eq(notifications.memberId, c.memberId), visibleNotificationSql(c, photosOn, calendarOn)))
     .orderBy(desc(notifications.createdAt))
     .limit(limit);
 }
 
-/** Thread notifications follow thread visibility; photo notifications need the photo to still be active. */
-function visibleNotificationSql(c: Caller, photosOn: boolean) {
-  const threadPart = and(isNotNull(notifications.threadId), threadVisibleSql(c));
-  if (!photosOn) return threadPart!; // gallery disabled: photo notifications are hidden (rows are kept)
-  return or(threadPart, and(isNotNull(notifications.photoId), eq(photos.status, "active")))!;
+/**
+ * Thread notifications follow thread visibility; photo notifications need the photo to still be active; event
+ * notifications follow event visibility. A disabled feature hides its notifications (rows are kept).
+ */
+function visibleNotificationSql(c: Caller, photosOn: boolean, calendarOn: boolean) {
+  const parts = [and(isNotNull(notifications.threadId), threadVisibleSql(c))];
+  if (photosOn) parts.push(and(isNotNull(notifications.photoId), eq(photos.status, "active")));
+  if (calendarOn) parts.push(and(isNotNull(notifications.eventId), isNotNull(events.id), c.isOfficer ? undefined : eq(events.visibility, "all")));
+  return or(...parts)!;
 }
 
 export async function unreadNotificationCount(c: Caller): Promise<number> {
   const photosOn = await isFeatureEnabled("gallery");
+  const calendarOn = await isFeatureEnabled("calendar");
   const [r] = await getDb()
     .select({ n: sql<number>`count(*)::int` })
     .from(notifications)
     .leftJoin(threads, eq(threads.id, notifications.threadId))
     .leftJoin(channels, eq(channels.id, threads.channelId))
     .leftJoin(photos, and(eq(photos.id, notifications.photoId), eq(photos.status, "active")))
-    .where(and(eq(notifications.memberId, c.memberId), isNull(notifications.readAt), visibleNotificationSql(c, photosOn)));
+    .leftJoin(events, eq(events.id, notifications.eventId))
+    .where(and(eq(notifications.memberId, c.memberId), isNull(notifications.readAt), visibleNotificationSql(c, photosOn, calendarOn)));
   return r?.n ?? 0;
 }
 

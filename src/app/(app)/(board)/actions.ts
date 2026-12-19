@@ -15,6 +15,7 @@ import {
   setThreadHidden,
   setThreadLocked,
   setThreadPinned,
+  setThreadSubscription,
   toggleReaction,
 } from "@/server/discussion";
 import type { FileMeta } from "@/lib/attachments";
@@ -100,6 +101,15 @@ export async function moderateAction(fd: FormData) {
     default: return;
   }
   revalidatePath("/", "layout");
+}
+
+/** Thread page Subscribe / Unsubscribe (and the confirm shown from an email's unsubscribe link). */
+export async function threadSubscriptionAction(fd: FormData) {
+  const c = await requireCaller();
+  const threadId = str(fd, "threadId");
+  await guard(() => setThreadSubscription(c, threadId, str(fd, "subscribe") === "1"));
+  if (str(fd, "from") === "email") redirect(`/t/${threadId}?unsubscribed=1`);
+  revalidatePath(`/t/${threadId}`);
 }
 
 export async function markAllReadAction() {

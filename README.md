@@ -13,11 +13,13 @@ on plain Postgres and any S3-compatible object store, with no vendor lock-in.
 - Member import from CSV (dry-run preview, duplicate detection, configurable column names).
 - Profiles and a member directory with per-field privacy controls and profile photos.
 - Discussion board: channels, threads, replies, @mentions, reactions, attachments, edit history, search, unread
-  tracking, in-app and email notifications, and officer moderation (hide, lock, pin, announcements).
+  tracking, thread subscriptions, in-app, email and push notifications, and officer moderation (hide, lock, pin,
+  announcements, `@all`).
 - Calendar with event pages, "Add to calendar" and per-member iCal subscription feeds.
 - Photo gallery with EXIF dates, tags, comments and a lightbox.
 - Member map with approximate (~1 km) pins; exact coordinates never leave the database.
-- Weekly email digest.
+- Notifications: in-app, email and Web Push for the installed app, with per-member modes (see Notifications).
+- Weekly email digest, a separate opt-out checkbox with one-click unsubscribe.
 - Feature toggles (map, gallery, calendar) for officers.
 - Branding: site name, logo, app icon and two colors, editable under Admin > Settings > Branding. The app is installable (web manifest, iOS home-screen icon).
 
@@ -73,8 +75,12 @@ Real process environment variables override `.env` files. See `.env.example` for
 | `RECAPTCHA_SECRET_KEY`, `RECAPTCHA_SITE_KEY` | Google reCAPTCHA v3 bot check on the login form (alternative to Turnstile) | Off unless both are set. If Turnstile is also configured, Turnstile is used. Verified server-side the same way |
 | `RECAPTCHA_MIN_SCORE` | Lowest reCAPTCHA v3 score (0.0 to 1.0) allowed to sign in | `0.3` (lenient; Google suggests starting at `0.5`) |
 | `CRON_SECRET` | Bearer token for `/api/cron/*` | Required for the cron routes |
-| `EAGER_DRAIN_EMAIL` | `true` sends queued email right after the request that queued it | Off: production email waits for `/api/cron/email`. Turn on for hosts with daily-only crons (Vercel Hobby) |
-| `APP_TIMEZONE` | Timezone for events and the digest | `America/New_York` |
+| `EAGER_DRAIN_EMAIL` | `true` delivers notifications (push and email) and queued email right after the request that created them | Off: production delivery waits for `/api/cron/notify` (or the daily `/api/cron/email`). Turn on for hosts with daily-only crons (Vercel Hobby) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web Push keys; generate with `npx web-push generate-vapid-keys` | Unset: push is off and everyone gets email. Give production its own pair and never rotate it: rotating disconnects every device |
+| `VAPID_SUBJECT` | Contact for push services, `mailto:` or `https:` on a real domain. Apple rejects `localhost` and test domains (`403 BadJwtToken`), so set it locally when `MAIL_FROM` is `@localhost` | `mailto:` your `MAIL_FROM` |
+| `UNSUBSCRIBE_SECRET` | Signs Weekly Digest unsubscribe links | `BETTER_AUTH_SECRET` |
+| `NOTIFY_DELIVERY` | `cron` stops inline delivery in development, so notifications wait for `npm run notify` | Unset: dev delivers inline (Mailpit shows emails at once) |
+| `APP_TIMEZONE` | Timezone for events, the digest and the 9am notification summary | `America/New_York` |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | File storage | Blank endpoint = AWS S3; `true` path style for MinIO |
 | `S3_DAILY_URLS` | Cacheable private images | `false` falls back to 5-minute presigned URLs for gallery thumbnails/display images and avatars (default: daily-stable URLs, see File storage) |
 | `NEXT_PUBLIC_MAP_STYLE_URL` | MapLibre style JSON | `https://tiles.openfreemap.org/styles/liberty` |
@@ -237,9 +243,37 @@ source shown), title and tags, then confirms. The browser makes a 2200px q0.90 d
 under `gallery/yyyy/mm/<photoId>/`. Only Download serves the original. `GET /api/photos/[id]/(display|thumb|original)`
 requires a member and 302s to a 5-minute presigned URL. Owners edit or delete their photos; officers can remove anyone's
 (audited; the objects are deleted). Comments are flat plain text; the owner and earlier commenters get an in-app notification
-and an email unless their notification mode is `off`. The weekly digest mentions new photos. Unconfirmed uploads are cleaned
+and an email unless their notification mode is None (photo uploads notify members on All). The weekly digest mentions new photos. Unconfirmed uploads are cleaned
 after 24h by the existing attachments-cleanup cron. The preset tags are created by first-run setup (or `npm run seed`). Dates are stored
 as wall-clock time in `APP_TIMEZONE`. The IAM policy above already covers the `gallery/` prefix.
+
+## Notifications
+
+Notifications are rows in `notifications` (kinds: `mention`, `mention_all`, `reply`, `watched_reply`, `announcement`,
+`new_thread`, `photo_comment`, `photo_upload`, `event`, `event_cancelled`), shown in the bell and delivered by push or
+email. Opening a thread, photo or event marks its notifications read (`member_reads`).
+
+- **Modes.** Email and push each have a mode on the profile, set separately: **My Activity** (default; discussions you
+  participate in, or @mentions), **All** (discussions, calendar, photos, everything) or **None**.
+  `src/lib/notification-modes.ts` decides which kinds each mode covers. The Weekly Digest is a separate "Send Weekly
+  Digest email" checkbox.
+- **Thread subscriptions** (as on GitHub). Authors, repliers and @mentioned members are subscribed; the thread page
+  has a Subscribe/Unsubscribe button that shows why you follow it, and emails link to `?unsubscribe=1`, which asks to
+  confirm. Replies notify subscribers; members on All also get replies in threads they haven't unsubscribed from.
+  Officers can `@all` to notify everyone who can see the thread.
+- **Push.** Web Push (VAPID, `public/sw.js`, a public no-cache route) for the installed app only (display-mode
+  standalone), per device, with endpoints limited to known push services. The home-screen badge is the unread count.
+  After login the installed app shows a bottom banner offering to turn push on (the permission dialog opens from the
+  tap, as iOS requires); "Not now" sets a `push_prompt` cookie that hides it for 14 days, and turning push off in the
+  profile hides it for a year.
+  Needs `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`; without them push is off and everyone gets email.
+- **Delivery** (`/api/cron/notify`, or inline in development and with `EAGER_DRAIN_EMAIL=true`). Members with a working
+  push device get a push; everyone else gets an email. If a pushed notification is still unread after the delay set
+  under Admin > Settings > Notifications (default 60 minutes, 5 to 1440), an email follows. Push users also get one
+  summary email at the first run after 9am (`APP_TIMEZONE`) listing unread items from the last 24 hours. Emails are
+  rendered when sent, so edited posts go out edited and hidden or already-read items are skipped. Notifications
+  older than 24 hours are never sent. Locally `NOTIFY_DELIVERY=cron` defers delivery to `npm run notify`
+  (`-- --watch` repeats every 60 seconds).
 
 ## Tests
 
@@ -266,31 +300,40 @@ e2e (it needs the Docker services).
   `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, SMTP, `CRON_SECRET` and the `S3_*` variables are the essentials.
 - Run `npm run db:migrate` against the production database on each deploy that changes the schema.
 - Email is queued in the `email_queue` table. Sign-in emails are always sent at once. By default, in production
-  everything else waits until a scheduler calls `GET /api/cron/email` with `Authorization: Bearer $CRON_SECRET` (a
-  Vercel Cron entry sends this header automatically when `CRON_SECRET` is set). Each call sends up to 200 emails or
-  ~40 seconds of work; failures retry with backoff. With `EAGER_DRAIN_EMAIL=true` the queue is drained right after
-  the request that queued the email (Next.js `after()`), and the cron only picks up retries and stragglers.
+  everything else waits for a scheduler: `GET /api/cron/notify` (every ~5 minutes) or the daily `GET /api/cron/email`
+  safety net, both with `Authorization: Bearer $CRON_SECRET` (a Vercel Cron entry sends this header automatically when
+  `CRON_SECRET` is set). Both run the same delivery pass (see Notifications), which ends by draining the queue: up
+  to 200 emails or ~40 seconds of work per call; failures retry with backoff. With `EAGER_DRAIN_EMAIL=true` delivery
+  runs right after the request that created the notification (Next.js `after()`), and the crons only pick up retries,
+  email follow-ups and the morning summary.
 - `vercel.json` ships schedules that Vercel Hobby accepts (Hobby rejects any cron that runs more than once a day):
-  email daily at 06:00 UTC, geocoding daily at 05:00 UTC (`/api/cron/geocode`; addresses are also geocoded right
-  after each save or import), the weekly digest Mondays at 13:00 UTC (`/api/cron/digest`) and attachment cleanup
-  daily (`/api/cron/attachments-cleanup`). On Hobby set `EAGER_DRAIN_EMAIL=true`. On Vercel Pro or other hosts you
-  can instead leave it off and run email every 5 minutes (`*/5 * * * *`) and geocoding hourly, or call the routes
-  from any external scheduler. All use the same Bearer `CRON_SECRET` auth. Run them by hand with `npm run digest`,
-  `npm run geocode`, `npm run attachments:cleanup`.
-- Faster email retries on Hobby (optional): with `EAGER_DRAIN_EMAIL=true`, a failed send otherwise waits for the next
-  queued email or the daily cron. A free [cron-job.org](https://cron-job.org) job can call the email route more often:
-  1. Create a cronjob with URL `https://<your-domain>/api/cron/email` and a schedule of every 15 minutes (every 5 is
-     fine too; each call sends what is due and exits).
+  email and notification delivery daily at 06:00 UTC (`/api/cron/email`), geocoding daily at 05:00 UTC
+  (`/api/cron/geocode`; addresses are also geocoded right after each save or import), the weekly digest Mondays at
+  13:00 UTC (`/api/cron/digest`) and attachment cleanup daily (`/api/cron/attachments-cleanup`). On Hobby set
+  `EAGER_DRAIN_EMAIL=true`. On Vercel Pro or other hosts you can instead run `/api/cron/notify` every 5 minutes
+  (`*/5 * * * *`) and geocoding hourly, or call the routes from any external scheduler. All use the same Bearer
+  `CRON_SECRET` auth. Run them by hand with `npm run notify`, `npm run digest`, `npm run geocode`,
+  `npm run attachments:cleanup`.
+- Timely delivery on Hobby (recommended with push): the email follow-up after a push and the 9am summary only happen
+  when a scheduler runs around those times, which the daily cron can't do. A free [cron-job.org](https://cron-job.org)
+  job can call the notify route often (it also drains the email queue, so one job covers both):
+  1. Create a cronjob with URL `https://<your-domain>/api/cron/notify` and a schedule of every 5 minutes (each call
+     delivers what is due and exits).
   2. Under *Advanced*, set the request method to `GET` and add the header `Authorization` with the value
      `Bearer <CRON_SECRET>`, the same value as in the deployment's environment.
-  3. Turn on failure notifications, then use *Test run* and check for a `200` response like `{"sent":0,"failed":0}`.
+  3. Turn on failure notifications, then use *Test run* and check for a `200` response like
+     `{"dispatched":0,"pushed":0,"emailed":0,"fallbackEmails":0,"summaries":0,"mail":{"sent":0,"failed":0,"skipped":0}}`.
      A `401` means the secret doesn't match.
-  Calls are cheap (one query when nothing is due). Keep the Vercel cron as a fallback. Don't use a scheduled GitHub
-  Actions workflow for this in a private repo: each run bills at least a minute, and every 15 minutes is about
-  2,900 minutes a month.
-- Weekly digest: one email per active, linked member on the "Weekly summary" setting (the default) listing new
-  threads, active discussions, new photos and upcoming events they can see; empty digests are skipped and a member is
-  not emailed twice within 6 days.
+  Calls are cheap (a few indexed queries when nothing is due). Keep the Vercel cron as a fallback. Don't use a
+  scheduled GitHub Actions workflow for this in a private repo: each run bills at least a minute, and every 5 minutes
+  is about 8,600 minutes a month.
+- Weekly digest: one email per active member who has signed in at least once and has "Send Weekly Digest email" on
+  (the default; it is independent of the notification mode), titled "Your {site} Weekly Digest". It is a site-wide
+  summary of the past week: new threads, active discussions, new photos, new and upcoming events. Empty digests are
+  skipped and a member is not emailed twice within 6 days. Every digest has an unsubscribe link
+  (`/unsubscribe/digest?t=<token>`, a signed token valid 90 days, no login needed; it only turns the digest off) and
+  RFC 8058 `List-Unsubscribe` / `List-Unsubscribe-Post` headers, so Gmail and Apple Mail's Unsubscribe button posts
+  to `/api/unsubscribe/digest`.
 - Member map: `/map` shows approximate pins. Addresses are geocoded with the US Census Bureau batch geocoder (US
   addresses only; failures are simply not shown). Any MapLibre style works for `NEXT_PUBLIC_MAP_STYLE_URL`.
 - Portability: the app needs only plain Postgres (via `pg` + Drizzle) and an S3-compatible store. Moving hosts
@@ -306,7 +349,7 @@ src/server/         Data access and authorization (authz.ts, members, discussion
 src/lib/            Pure helpers shared by browser and server (features, branding, ical, calendar, ...)
 src/db/             Drizzle schema and connection
 drizzle/            SQL migrations (generated by drizzle-kit, committed)
-scripts/            CLI tools: seed, import:csv, geocode, digest, test database reset
+scripts/            CLI tools: seed, import:csv, geocode, digest, notify, test database reset
 config/             Example CSV column mapping
 docs/               architecture.md (decisions and data model), spec.md (example requirements)
 tests/              unit/ (Vitest), e2e/ + e2e-setup/ (Playwright), fixtures/

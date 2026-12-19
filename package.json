@@ -16,6 +16,7 @@
     "import:csv": "tsx --env-file=.env --env-file=.env.local scripts/import-csv.ts",
     "geocode": "tsx --env-file=.env --env-file=.env.local scripts/geocode.ts",
     "digest": "tsx --env-file=.env --env-file=.env.local scripts/digest.ts",
+    "notify": "tsx --env-file=.env --env-file=.env.local scripts/notify.ts",
     "attachments:cleanup": "tsx --env-file=.env --env-file=.env.local scripts/attachments-cleanup.ts",
     "seed": "tsx --env-file=.env --env-file=.env.local scripts/seed.ts",
     "typecheck": "next typegen && tsc --noEmit",
@@ -41,6 +42,7 @@
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "web-push": "^3.6.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -52,6 +54,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/web-push": "^3.6.4",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10",

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { setBadge } from "@/lib/standalone";
 
 /** Dispatch on `window` after marking notifications read without a navigation, so the bell refreshes now. */
 export const NOTIFICATIONS_CHANGED = "notifications-changed";
@@ -25,6 +26,8 @@ export function NotificationBell({ initial }: { initial: number }) {
       window.removeEventListener(NOTIFICATIONS_CHANGED, tick);
     };
   }, [pathname]);
+  // installed app: the home screen badge follows the unread count
+  useEffect(() => setBadge(count), [count]);
   return (
     <Link href="/notifications" className="relative rounded-md p-1.5 text-gray-600 hover:bg-gray-100" aria-label={`Notifications${count ? `, ${count} unread` : ""}`}>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

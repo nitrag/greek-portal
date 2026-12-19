@@ -258,7 +258,7 @@ test("mode off: no email, but the in-app notification still arrives", async () =
 
   // restore the default for other specs
   await page.goto("/profile");
-  await page.getByLabel(/Weekly summary/).check();
+  await page.getByRole("radio", { name: /^My Activity/ }).check();
   await page.getByRole("button", { name: "Save profile" }).click();
   await expect(page.getByText(/saved|updated|done/i).first()).toBeVisible();
 });
