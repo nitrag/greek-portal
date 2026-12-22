@@ -65,6 +65,12 @@ export const resolveMember = cache(async (): Promise<MemberState> => {
         return row;
       });
       if (linkedMember) return { state: "member", user, member: linkedMember };
+      // lost the race to a parallel first-page request that linked this same user: use its link
+      const [raced] = await db.select().from(members).where(eq(members.userId, user.id)).limit(1);
+      if (raced?.status === "active") {
+        touchLastSeen(raced);
+        return { state: "member", user, member: raced };
+      }
     }
   }
 
