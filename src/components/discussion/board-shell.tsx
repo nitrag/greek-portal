@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { listChannels, unreadCounts, type Caller } from "@/server/discussion";
+import { RefreshOnBack } from "@/components/refresh-on-back";
 
 function Unread({ n }: { n: number }) {
   if (!n) return null;
@@ -41,14 +42,27 @@ export async function BoardShell({
   );
   return (
     <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
+      {/* back/forward shows a saved copy: re-fetch so unread dots and counts are current */}
+      <RefreshOnBack />
       <aside>
-        <details className="card !p-2 md:hidden">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-2 py-1 text-sm font-medium">
-            Channels <Unread n={total} />
-            <span aria-hidden className="ml-auto text-gray-400">▾</span>
-          </summary>
-          <div className="mt-2">{list}</div>
-        </details>
+        {/* mobile: channels as pills that wrap, always visible; unread ones are bold with a red dot */}
+        <nav aria-label="Channels" className="flex flex-wrap gap-2 md:hidden">
+          {[{ href: "/", label: "Recent activity", n: total, active: activeSlug === undefined }, ...channels.map((c) => ({ href: `/c/${c.slug}`, label: c.name, n: unread[c.id] ?? 0, active: activeSlug === c.slug }))].map((p) => (
+            <Link
+              key={p.href}
+              href={p.href}
+              aria-current={p.active ? "page" : undefined}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${
+                p.active ? "border-brand-primary bg-brand-primary-soft text-brand-primary" : "border-gray-200 bg-white text-gray-700"
+              } ${p.n > 0 ? "font-semibold" : "font-normal"}`}
+            >
+              {p.label}
+              {p.n > 0 && (
+                <span className="h-2 w-2 rounded-full bg-red-500" role="img" aria-label={`${p.n} unread`} title={`${p.n} unread`} />
+              )}
+            </Link>
+          ))}
+        </nav>
         <div className="sticky top-20 hidden md:block">
           <h2 className="mb-2 px-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Channels</h2>
           {list}

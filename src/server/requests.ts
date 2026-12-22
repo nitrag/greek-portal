@@ -1,12 +1,15 @@
-import { and, asc, eq, ilike, inArray, notExists, or, sql } from "drizzle-orm";
+import { type AnyColumn, and, asc, desc, eq, gte, ilike, inArray, isNotNull, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { accessRequests, members, memberEmails } from "@/db/schema";
+import { accessRequests, members, memberEmails, orgSettings } from "@/db/schema";
+import { appTz } from "@/lib/calendar";
+import { summaryDue } from "@/lib/notification-settings";
 import { audit } from "./audit";
-import { composeApprovalEmail } from "./access-email";
+import { composeApprovalEmail, composePendingRequestsEmail } from "./access-email";
 import { getBranding } from "./branding";
 import { queueEmailIn, sendQueued } from "./email";
-import { baseUrl } from "./notify-render";
+import { baseUrl, memberEmailMap } from "./notify-render";
 import type { ActionResult } from "./members";
 
 export async function listPendingRequests() {
@@ -28,6 +31,75 @@ export async function listPendingRequests() {
     .orderBy(asc(accessRequests.createdAt));
 }
 
+const RECENT_DAYS = 30;
+
+/** Display name for a members table (or alias): preferred first name if set, else first name, then last name. */
+const displayNameSql = (t: { preferredName: AnyColumn; firstName: AnyColumn; lastName: AnyColumn }) =>
+  sql<string | null>`coalesce(nullif(trim(${t.preferredName}), ''), ${t.firstName}) || ' ' || ${t.lastName}`;
+
+/** Requests approved in the last 30 days (newest first), with the linked member and the approving officer. */
+export async function listRecentApprovals(limit = 20) {
+  const decider = alias(members, "decider");
+  return getDb()
+    .select({
+      id: accessRequests.id,
+      name: accessRequests.name,
+      email: accessRequests.email,
+      decidedAt: accessRequests.decidedAt,
+      memberId: members.id,
+      memberName: displayNameSql(members),
+      deciderName: displayNameSql(decider),
+    })
+    .from(accessRequests)
+    .leftJoin(members, eq(members.id, accessRequests.linkedMemberId))
+    .leftJoin(decider, eq(decider.id, accessRequests.decidedBy))
+    .where(
+      and(
+        eq(accessRequests.status, "approved"),
+        isNotNull(accessRequests.decidedAt),
+        gte(accessRequests.decidedAt, new Date(Date.now() - RECENT_DAYS * 24 * 3600_000)),
+      ),
+    )
+    .orderBy(desc(accessRequests.decidedAt))
+    .limit(limit);
+}
+
+export const REQUEST_REMINDER_STATE_KEY = "access_request_reminder";
+
+/**
+ * Once a day, while access requests are pending, queue one reminder email to each active officer. Runs in the
+ * notification delivery pass: on the daily /api/cron/email run (`daily`), or from 9am app time on the frequent
+ * /api/cron/notify. The marker in `org_settings` is set even when nothing is pending. Returns emails queued.
+ */
+export async function remindOfficersOfPendingRequests(now: Date, opts: { daily?: boolean } = {}): Promise<number> {
+  const tz = appTz();
+  const db = getDb();
+  await db.insert(orgSettings).values({ key: REQUEST_REMINDER_STATE_KEY, value: { lastDate: null } }).onConflictDoNothing();
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ value: orgSettings.value }).from(orgSettings).where(eq(orgSettings.key, REQUEST_REMINDER_STATE_KEY)).for("update");
+    const last = (row?.value as { lastDate?: string | null } | undefined)?.lastDate ?? null;
+    const { due, today } = summaryDue(now, tz, last);
+    if (last === today || !(due || opts.daily)) return 0;
+    const pending = await listPendingRequests();
+    let queued = 0;
+    if (pending.length) {
+      const officers = await tx
+        .select({ id: members.id })
+        .from(members)
+        .where(and(eq(members.role, "officer"), eq(members.status, "active")));
+      const emails = await memberEmailMap(officers.map((o) => o.id));
+      const branding = await getBranding();
+      const mail = composePendingRequestsEmail({ siteName: branding.siteName, baseUrl: baseUrl(), requests: pending, tz, primaryColor: branding.primaryColor });
+      for (const to of new Set(emails.values())) {
+        await queueEmailIn(tx, { to, ...mail });
+        queued++;
+      }
+    }
+    await tx.update(orgSettings).set({ value: { lastDate: today }, updatedAt: now }).where(eq(orgSettings.key, REQUEST_REMINDER_STATE_KEY));
+    return queued;
+  });
+}
+
 export async function searchMembersForLink(q: string) {
   const term = q.trim();
   if (!term) return [];
@@ -37,7 +109,13 @@ export async function searchMembersForLink(q: string) {
   const rows = await db
     .select()
     .from(members)
-    .where(or(ilike(sql`${members.firstName} || ' ' || ${members.lastName}`, pat), inArray(members.id, emailHits)))
+    .where(
+      or(
+        ilike(sql`${members.firstName} || ' ' || ${members.lastName}`, pat),
+        ilike(sql`${members.preferredName} || ' ' || ${members.lastName}`, pat),
+        inArray(members.id, emailHits),
+      ),
+    )
     .orderBy(asc(members.lastName), asc(members.firstName))
     .limit(10);
   if (!rows.length) return [];
@@ -74,7 +152,7 @@ export async function approveRequest(actorId: string, requestId: string, input: 
         return { ok: false, error: "This email belongs to a different member record" } as const;
       }
       memberId = target.id;
-      firstName = target.firstName;
+      firstName = target.preferredName?.trim() || target.firstName;
       await tx
         .update(members)
         .set({ userId: req.userId, status: "active", updatedBy: actorId })
@@ -91,7 +169,11 @@ export async function approveRequest(actorId: string, requestId: string, input: 
     }
 
     if (!emailRow) {
-      await tx.insert(memberEmails).values({ memberId, email: req.email, kind: "login", isPrimary: input.mode === "create" });
+      // the address they sign in with becomes the record's primary email (an older primary stays on file, unmarked)
+      if (input.mode === "link") {
+        await tx.update(memberEmails).set({ isPrimary: false }).where(and(eq(memberEmails.memberId, memberId), eq(memberEmails.isPrimary, true)));
+      }
+      await tx.insert(memberEmails).values({ memberId, email: req.email, kind: "login", isPrimary: true });
     }
     await tx
       .update(accessRequests)

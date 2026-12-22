@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Avatar } from "@/components/avatar";
-import { BoardShell } from "@/components/discussion/board-shell";
 import { PostForm } from "@/components/discussion/composer";
 import { Markdown } from "@/components/discussion/markdown";
 import { AttachmentList } from "@/components/discussion/attachments";
@@ -189,7 +188,8 @@ export default async function ThreadPage({ params, searchParams }: PageProps<"/t
   const common = { threadId: thread.id, caller, locked: thread.locked, readOnly };
 
   return (
-    <BoardShell caller={caller} activeSlug={channel.slug}>
+    // no channel list or search here: the thread gets the full width, and "← channel" leads back
+    <div className="min-w-0">
       <p className="mb-2 text-sm">
         <Link href={`/c/${channel.slug}`} className="text-brand-primary hover:underline">
           ← {channel.name}
@@ -267,6 +267,6 @@ export default async function ThreadPage({ params, searchParams }: PageProps<"/t
           <PostForm action={replyAction} hidden={{ threadId: thread.id }} submitLabel="Post reply" rows={4} resetOnSuccess />
         </div>
       ) : null}
-    </BoardShell>
+    </div>
   );
 }
