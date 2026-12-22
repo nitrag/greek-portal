@@ -1,5 +1,7 @@
-import { listPendingRequests, searchMembersForLink } from "@/server/requests";
+import Link from "next/link";
+import { listPendingRequests, listRecentApprovals, searchMembersForLink } from "@/server/requests";
 import { formatDateTime, labelForStatus } from "@/lib/format";
+import { memberDisplayName } from "@/server/members";
 import { requireOfficer } from "@/server/authz";
 import { CreateForm, DenyForm, LinkForm } from "./request-actions";
 
@@ -10,15 +12,12 @@ export default async function RequestsPage({ searchParams }: PageProps<"/admin/r
   const sp = await searchParams;
   const reqId = typeof sp.req === "string" ? sp.req : "";
   const q = typeof sp.q === "string" ? sp.q : "";
-  const requests = await listPendingRequests();
+  const [requests, recent] = await Promise.all([listPendingRequests(), listRecentApprovals()]);
   const results = reqId && q ? await searchMembersForLink(q) : [];
-
-  if (!requests.length) {
-    return <p className="card text-gray-600">No pending access requests.</p>;
-  }
 
   return (
     <div className="space-y-4">
+      {!requests.length && <p className="card text-gray-600">No pending access requests.</p>}
       {requests.map((r) => {
         const parts = r.name.split(/\s+/);
         const first = parts.length > 1 ? parts.slice(0, -1).join(" ") : parts[0];
@@ -50,7 +49,7 @@ export default async function RequestsPage({ searchParams }: PageProps<"/admin/r
                       <LinkForm
                         requestId={r.id}
                         memberId={a.id}
-                        label={`${a.firstName} ${a.lastName}${a.joinedOn ? ` ('${a.joinedOn.slice(2, 4)})` : ""}${
+                        label={`${memberDisplayName(a)}${a.preferredName?.trim() && a.preferredName.trim() !== a.firstName ? ` (${a.firstName})` : ""}${a.joinedOn ? ` ('${a.joinedOn.slice(2, 4)})` : ""}${
                           a.userId ? " · already linked" : ""
                         }`}
                       />
@@ -68,6 +67,32 @@ export default async function RequestsPage({ searchParams }: PageProps<"/admin/r
           </div>
         );
       })}
+
+      {recent.length > 0 && (
+        <section className="card space-y-2">
+          <h2 className="text-sm font-medium">Recently approved</h2>
+          <ul className="divide-y divide-gray-100">
+            {recent.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                <div className="min-w-0">
+                  {d.memberId ? (
+                    <Link href={`/admin/members/${d.memberId}`} className="font-medium text-brand-primary hover:underline">
+                      {d.memberName}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{d.name}</span>
+                  )}{" "}
+                  <span className="text-gray-600">{d.email}</span>
+                </div>
+                <p className="text-xs text-gray-500">
+                  {d.decidedAt && formatDateTime(d.decidedAt)}
+                  {d.deciderName && ` by ${d.deciderName}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

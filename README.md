@@ -305,7 +305,7 @@ e2e (it needs the Docker services).
   `CRON_SECRET` is set). Both run the same delivery pass (see Notifications), which ends by draining the queue: up
   to 200 emails or ~40 seconds of work per call; failures retry with backoff. With `EAGER_DRAIN_EMAIL=true` delivery
   runs right after the request that created the notification (Next.js `after()`), and the crons only pick up retries,
-  email follow-ups and the morning summary.
+  email follow-ups, the morning summary and the daily officer reminder about pending access requests.
 - `vercel.json` ships schedules that Vercel Hobby accepts (Hobby rejects any cron that runs more than once a day):
   email and notification delivery daily at 06:00 UTC (`/api/cron/email`), geocoding daily at 05:00 UTC
   (`/api/cron/geocode`; addresses are also geocoded right after each save or import), the weekly digest Mondays at
@@ -322,7 +322,7 @@ e2e (it needs the Docker services).
   2. Under *Advanced*, set the request method to `GET` and add the header `Authorization` with the value
      `Bearer <CRON_SECRET>`, the same value as in the deployment's environment.
   3. Turn on failure notifications, then use *Test run* and check for a `200` response like
-     `{"dispatched":0,"pushed":0,"emailed":0,"fallbackEmails":0,"summaries":0,"mail":{"sent":0,"failed":0,"skipped":0}}`.
+     `{"dispatched":0,"pushed":0,"emailed":0,"fallbackEmails":0,"summaries":0,"requestReminders":0,"mail":{"sent":0,"failed":0,"skipped":0}}`.
      A `401` means the secret doesn't match.
   Calls are cheap (a few indexed queries when nothing is due). Keep the Vercel cron as a fallback. Don't use a
   scheduled GitHub Actions workflow for this in a private repo: each run bills at least a minute, and every 5 minutes

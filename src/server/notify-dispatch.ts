@@ -20,6 +20,7 @@ import {
 } from "./notify-render";
 import { membersWithPush, sendPush } from "./push";
 import { renderMorningSummary } from "./notify-summary";
+import { remindOfficersOfPendingRequests } from "./requests";
 
 /** Push links are site-relative: the service worker opens them on whatever origin the app was installed from. */
 const sitePath = (url: string) => {
@@ -174,17 +175,23 @@ export type DeliveryResult = {
   emailed: number;
   fallbackEmails: number;
   summaries: number;
+  /** officer reminders about pending access requests (once a day) */
+  requestReminders: number;
   mail: { sent: number; failed: number; skipped: number };
 };
 
-/** The notify cron (/api/cron/notify, every ~5 minutes): deliver, fall back to email, summarise, send the queue. */
-export async function runNotificationDelivery(opts: { now?: Date; summary?: boolean } = {}): Promise<DeliveryResult> {
+/**
+ * The notify cron (/api/cron/notify, every ~5 minutes): deliver, fall back to email, summarise, remind officers of
+ * pending access requests, send the queue. `daily` (the once-a-day /api/cron/email) sends that reminder at any hour.
+ */
+export async function runNotificationDelivery(opts: { now?: Date; summary?: boolean; daily?: boolean } = {}): Promise<DeliveryResult> {
   const now = opts.now ?? new Date();
   const first = await dispatchNew(now);
   const fallbackEmails = await emailFallback(now);
   const summaries = opts.summary === false ? 0 : await morningSummary(now);
+  const requestReminders = opts.summary === false ? 0 : await remindOfficersOfPendingRequests(now, { daily: opts.daily });
   const mail = await drainEmailQueue();
-  return { ...first, fallbackEmails, summaries, mail };
+  return { ...first, fallbackEmails, summaries, requestReminders, mail };
 }
 
 /**

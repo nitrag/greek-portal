@@ -1,5 +1,5 @@
 /**
- * Run the notify cron locally (push, unread-email fallback, 9am summary, email queue). Prints counts only.
+ * Run the notify cron locally (push, unread-email fallback, 9am summary, pending access request reminder, email queue). Prints counts only.
  * Run once: npm run notify. Keep running every minute: npm run notify -- --watch
  */
 import { closeDb } from "@/db";
@@ -8,7 +8,7 @@ import { runNotificationDelivery } from "@/server/notify-dispatch";
 const once = async () => {
   const r = await runNotificationDelivery();
   console.log(
-    `notify: dispatched=${r.dispatched} pushed=${r.pushed} emailed=${r.emailed} fallback=${r.fallbackEmails} summaries=${r.summaries} mail sent=${r.mail.sent} failed=${r.mail.failed} skipped=${r.mail.skipped}`,
+    `notify: dispatched=${r.dispatched} pushed=${r.pushed} emailed=${r.emailed} fallback=${r.fallbackEmails} summaries=${r.summaries} requestReminders=${r.requestReminders} mail sent=${r.mail.sent} failed=${r.mail.failed} skipped=${r.mail.skipped}`,
   );
 };
 

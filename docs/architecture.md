@@ -139,7 +139,9 @@ a trigger blocks demoting/deactivating the last active officer.
   (installed app, VAPID keys set, push mode covers the kind) get a push, everyone else an email queued per their email
   mode; a pushed notification still unread after the admin-set delay (`org_settings` `notifications`, default 60
   minutes) gets an email; push users get a 9am summary email (once a day, marker in `org_settings`
-  `notification_summary`); then the email queue drains. Notification emails are rendered at send time. Rows older
+  `notification_summary`); active officers get one reminder email a day while access requests are pending (same
+  9am rule on the frequent cron, any hour on the daily `/api/cron/email`; marker `org_settings`
+  `access_request_reminder`); then the email queue drains. Notification emails are rendered at send time. Rows older
   than 24h are never sent. The daily `/api/cron/email` runs the same pass. Web Push lives in `src/server/push.ts`
   (endpoints restricted to known push hosts, 10 devices per member, pruned on 404/410 or 5 failures) and `public/sw.js`.
 - Weekly Digest (`src/server/digest.ts`): independent of the modes; sent to active members who have signed in with
