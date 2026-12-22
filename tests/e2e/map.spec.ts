@@ -40,10 +40,16 @@ test("map shows visible members, respects show_on_map, and never exposes exact c
   await context.close();
 
   const m = await newSession(browser, MEMBER);
+  const verify = m.page.getByText(/Please verify your contact information/);
+  await m.page.goto("/map");
+  await expect(verify).toBeVisible(); // seeded members have never edited their own profile
   await m.page.goto("/profile");
   await m.page.getByLabel(/show me on the (member )?map/i).uncheck();
   await m.page.getByRole("button", { name: "Save profile" }).click();
   await expect(m.page.getByText(/saved/i).first()).toBeVisible();
+  await m.page.goto("/map");
+  await expect(m.page.getByTestId("map-count")).toBeVisible();
+  await expect(verify).toHaveCount(0); // saving the profile clears the banner
   await m.context.close();
 
   const o = await newSession(browser, OFFICER);
