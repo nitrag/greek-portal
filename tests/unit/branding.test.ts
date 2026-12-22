@@ -46,7 +46,7 @@ describe("map view config", () => {
 
 describe("app icon and manifest", () => {
   const U = "11111111-1111-1111-1111-111111111111";
-  const icon: BrandingIcon = { version: 42, keys: { "180": iconKeyFor(U, "180"), "192": iconKeyFor(U, "192"), "512": iconKeyFor(U, "512"), maskable: iconKeyFor(U, "maskable") } };
+  const icon: BrandingIcon = { version: 42, keys: { "48": iconKeyFor(U, "48"), "180": iconKeyFor(U, "180"), "192": iconKeyFor(U, "192"), "512": iconKeyFor(U, "512"), maskable: iconKeyFor(U, "maskable") } };
 
   it("keeps a complete icon set and drops partial or foreign ones", () => {
     expect(parseBranding({ icon }).icon).toEqual(icon);

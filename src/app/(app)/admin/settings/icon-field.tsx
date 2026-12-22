@@ -5,7 +5,7 @@ import { ICON_MIN_PX, LOGO_TYPES, iconLetter, iconSrc, type IconSize } from "@/l
 import { confirmIconAction, removeIconAction, startIconUploadAction } from "./actions";
 
 const MAX_ASPECT = 1.5;
-const SIZES: Record<IconSize, number> = { "180": 180, "192": 192, "512": 512, maskable: 512 };
+const SIZES: Record<IconSize, number> = { "48": 48, "180": 180, "192": 192, "512": 512, maskable: 512 };
 
 async function decode(file: File): Promise<{ src: CanvasImageSource; w: number; h: number; close: () => void }> {
   try {
@@ -70,7 +70,7 @@ async function makeIcons(file: File, primary: string): Promise<Record<IconSize, 
     if (short < ICON_MIN_PX) throw new Error(`That image is ${img.w}×${img.h}. Use one that is at least ${ICON_MIN_PX}×${ICON_MIN_PX} pixels.`);
     if (Math.max(img.w, img.h) / short > MAX_ASPECT) throw new Error("Use a square image. Wide or tall images are cropped to the center, which is too much here.");
     const out = {} as Record<IconSize, Blob>;
-    for (const size of ["180", "192", "512"] as const) {
+    for (const size of ["48", "180", "192", "512"] as const) {
       const sq = squareAt(img, SIZES[size]);
       const [flat, ctx] = canvas(SIZES[size]);
       ctx.fillStyle = "#ffffff";

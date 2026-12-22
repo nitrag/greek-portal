@@ -11,8 +11,8 @@ export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const LOGO_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as const;
 export type LogoContentType = keyof typeof LOGO_TYPES;
 
-/** App icon: opaque PNGs the browser generates. "maskable" is a 512 with a safe-zone margin on the brand color. */
-export const ICON_SIZES = ["180", "192", "512", "maskable"] as const;
+/** App icon: opaque PNGs the browser generates. "maskable" is a 512 with a safe-zone margin on the brand color; "48" is the favicon. */
+export const ICON_SIZES = ["48", "180", "192", "512", "maskable"] as const;
 export type IconSize = (typeof ICON_SIZES)[number];
 export const ICON_MIN_PX = 512;
 export const ICON_MAX_BYTES = 1536 * 1024;
@@ -54,7 +54,7 @@ export function logoContentType(key: string): LogoContentType {
   return key.endsWith(".png") ? "image/png" : key.endsWith(".webp") ? "image/webp" : "image/jpeg";
 }
 
-const ICON_KEY_RE = new RegExp(`^branding/icon-(${UUID})-(180|192|512|maskable)\\.png$`);
+const ICON_KEY_RE = new RegExp(`^branding/icon-(${UUID})-(48|180|192|512|maskable)\\.png$`);
 export const iconKeyFor = (uuid: string, size: IconSize) => `branding/icon-${uuid}-${size}.png`;
 /** The shared uuid when `key` is a well-formed icon key for `size`, else null. */
 export function iconKeyUuid(key: string, size: IconSize): string | null {
