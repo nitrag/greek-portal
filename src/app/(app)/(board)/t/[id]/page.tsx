@@ -5,7 +5,7 @@ import { BoardShell } from "@/components/discussion/board-shell";
 import { PostForm } from "@/components/discussion/composer";
 import { Markdown } from "@/components/discussion/markdown";
 import { AttachmentList } from "@/components/discussion/attachments";
-import { EditablePost, HideControl, ReplyButton } from "@/components/discussion/post-client";
+import { DeleteThreadControl, EditablePost, HideControl, ReplyButton } from "@/components/discussion/post-client";
 import { ThreadBadges } from "@/components/discussion/thread-badges";
 import { LocalTime } from "@/components/local-time";
 import { appTz } from "@/lib/calendar";
@@ -30,7 +30,7 @@ function Op({ op, threadId, postId, label }: { op: string; threadId: string; pos
   );
 }
 
-function Reactions({ post, threadId }: { post: Post; threadId: string }) {
+function Reactions({ post, threadId, readOnly }: { post: Post; threadId: string; readOnly: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-1">
       {REACTION_EMOJI.map((emoji) => {
@@ -41,6 +41,7 @@ function Reactions({ post, threadId }: { post: Post; threadId: string }) {
             <input type="hidden" name="threadId" value={threadId} />
             <input type="hidden" name="emoji" value={emoji} />
             <button
+              disabled={readOnly}
               aria-pressed={r?.mine ?? false}
               className={`rounded-full border px-2 py-0.5 text-xs ${
                 r?.mine ? "border-brand-primary bg-brand-primary-soft" : r ? "border-gray-300 bg-white" : "border-transparent text-gray-400 hover:border-gray-300"
@@ -61,6 +62,7 @@ function PostCard({
   threadId,
   caller,
   locked,
+  readOnly,
   isNew,
   title,
   nested,
@@ -70,6 +72,7 @@ function PostCard({
   threadId: string;
   caller: { memberId: string; isOfficer: boolean };
   locked: boolean;
+  readOnly: boolean;
   isNew: boolean;
   title?: string;
   nested?: boolean;
@@ -86,8 +89,8 @@ function PostCard({
     );
   }
   const body = post.body;
-  const canEdit = (post.authorId === caller.memberId || caller.isOfficer) && (!locked || caller.isOfficer);
-  const canReply = !post.isOpening && (!locked || caller.isOfficer);
+  const canEdit = !readOnly && (post.authorId === caller.memberId || caller.isOfficer) && (!locked || caller.isOfficer);
+  const canReply = !readOnly && !post.isOpening && (!locked || caller.isOfficer);
   return (
     <div id={`post-${post.id}`} className={`${nested ? "ml-4 border-l-2 border-gray-200 pl-3 sm:ml-8" : ""} scroll-mt-24`}>
       <article className={`card ${post.hidden ? "border-danger/40 bg-red-50/40" : ""}`}>
@@ -111,7 +114,7 @@ function PostCard({
         </EditablePost>
         {post.editedAt && <p className="mt-2 text-xs text-gray-500">edited</p>}
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Reactions post={post} threadId={threadId} />
+          <Reactions post={post} threadId={threadId} readOnly={readOnly} />
           {canReply && <ReplyButton threadId={threadId} parentPostId={post.id} />}
           {caller.isOfficer && !post.isOpening && (
             post.hidden ? (
@@ -181,7 +184,9 @@ export default async function ThreadPage({ params, searchParams }: PageProps<"/t
   const top = replies.filter((p) => !p.parentPostId || !ids.has(p.parentPostId));
   const kids = (id: string) => replies.filter((p) => p.parentPostId === id);
   const isNew = (p: Post) => p.authorId !== caller.memberId && (!view.lastReadAt || p.createdAt > view.lastReadAt);
-  const common = { threadId: thread.id, caller, locked: thread.locked };
+  // an archived channel is read-only for everyone, officers included
+  const readOnly = channel.archived;
+  const common = { threadId: thread.id, caller, locked: thread.locked, readOnly };
 
   return (
     <BoardShell caller={caller} activeSlug={channel.slug}>
@@ -214,6 +219,13 @@ export default async function ThreadPage({ params, searchParams }: PageProps<"/t
               ) : (
                 <HideControl op="hide-thread" threadId={thread.id} label="Hide thread" />
               )}
+              <div className="my-1 border-t border-gray-100" />
+              <DeleteThreadControl
+                threadId={thread.id}
+                title={thread.title}
+                replyCount={replies.length}
+                attachmentCount={view.posts.reduce((n, p) => n + p.attachments.length, 0)}
+              />
             </div>
           </details>
         )}
@@ -226,7 +238,13 @@ export default async function ThreadPage({ params, searchParams }: PageProps<"/t
           This thread is hidden{thread.hiddenReason ? `: ${thread.hiddenReason}` : ""}. Only officers and the author can see it.
         </p>
       )}
-      {thread.locked && <p className="mb-3 rounded bg-gray-100 px-3 py-2 text-sm text-gray-700">This thread is locked. No new replies.</p>}
+      {channel.archived ? (
+        <p className="mb-3 rounded bg-gray-100 px-3 py-2 text-sm text-gray-700">
+          {channel.name} is archived. Its threads are read-only and only officers can see them.
+        </p>
+      ) : (
+        thread.locked && <p className="mb-3 rounded bg-gray-100 px-3 py-2 text-sm text-gray-700">This thread is locked. No new replies.</p>
+      )}
 
       <div className="space-y-3">
         {opening && (
@@ -243,7 +261,7 @@ export default async function ThreadPage({ params, searchParams }: PageProps<"/t
         ))}
       </div>
 
-      {!thread.locked || caller.isOfficer ? (
+      {!readOnly && (!thread.locked || caller.isOfficer) ? (
         <div className="card mt-6">
           <h2 className="mb-2 font-medium">Reply</h2>
           <PostForm action={replyAction} hidden={{ threadId: thread.id }} submitLabel="Post reply" rows={4} resetOnSuccess />

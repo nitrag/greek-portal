@@ -6,6 +6,14 @@ import { requireOfficer } from "@/server/authz";
 import { brandingInputSchema } from "@/lib/branding";
 import { confirmIcon, confirmLogo, createIconUploadSlots, createLogoUploadSlot, removeIcon, removeLogo, setBranding, type IconUploadSlots, type LogoUploadSlot } from "@/server/branding";
 import { setFeatureFlags } from "@/server/features";
+import {
+  createChannel,
+  deleteChannel,
+  DiscussionError,
+  moveChannel,
+  setChannelArchived,
+  updateChannel,
+} from "@/server/discussion";
 import { notificationSettingsSchema } from "@/lib/notification-settings";
 import { setNotificationSettings } from "@/server/notification-settings";
 import type { ActionResult } from "@/server/members";
@@ -75,4 +83,61 @@ export async function removeIconAction(): Promise<{ ok: true }> {
   await removeIcon(m);
   revalidatePath("/", "layout");
   return { ok: true };
+}
+
+/* ---------------- discussion channels ---------------- */
+
+function channelFields(formData: FormData) {
+  return {
+    name: String(formData.get("name") ?? ""),
+    description: String(formData.get("description") ?? ""),
+    visibility: String(formData.get("visibility") ?? ""),
+    membersCanPost: formData.get("membersCanPost") === "on",
+  };
+}
+
+async function channelGuard(fn: () => Promise<void>, message: string): Promise<ActionResult> {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof DiscussionError) return { ok: false, error: e.message };
+    throw e;
+  }
+  // the sidebar on every board page lists channels
+  revalidatePath("/", "layout");
+  return { ok: true, message };
+}
+
+export async function createChannelAction(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  const m = await requireOfficer();
+  let slug = "";
+  const r = await channelGuard(async () => {
+    ({ slug } = await createChannel(m.member.id, { ...channelFields(formData), slug: String(formData.get("slug") ?? "") }));
+  }, "Channel created");
+  return r.ok ? { ok: true, message: `Channel created at /c/${slug}` } : r;
+}
+
+export async function updateChannelAction(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  const m = await requireOfficer();
+  return channelGuard(() => updateChannel(m.member.id, String(formData.get("id") ?? ""), channelFields(formData)), "Channel saved");
+}
+
+/** Row buttons on the Discussions settings page: move, archive, restore, delete. */
+export async function channelOpAction(_prev: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  const m = await requireOfficer();
+  const id = String(formData.get("id") ?? "");
+  switch (String(formData.get("op") ?? "")) {
+    case "up":
+      return channelGuard(() => moveChannel(m.member.id, id, "up"), "Moved");
+    case "down":
+      return channelGuard(() => moveChannel(m.member.id, id, "down"), "Moved");
+    case "archive":
+      return channelGuard(() => setChannelArchived(m.member.id, id, true), "Archived");
+    case "restore":
+      return channelGuard(() => setChannelArchived(m.member.id, id, false), "Restored");
+    case "delete":
+      return channelGuard(() => deleteChannel(m.member.id, id), "Deleted");
+    default:
+      return { ok: false, error: "Unknown action." };
+  }
 }

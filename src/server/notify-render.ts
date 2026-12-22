@@ -25,7 +25,7 @@ export type NotificationDetail = {
   recipient: { active: boolean; isOfficer: boolean; emailMode: NotificationMode; pushMode: NotificationMode };
   actorId: string | null;
   actorName: string;
-  thread: { id: string; title: string; type: string; hidden: boolean; visibility: string; authorId: string; channelVisibility: string } | null;
+  thread: { id: string; title: string; type: string; hidden: boolean; visibility: string; authorId: string; channelVisibility: string; channelArchived: boolean } | null;
   post: { id: string; body: string; hidden: boolean; authorId: string } | null;
   photo: { id: string; title: string; active: boolean; uploaderId: string } | null;
   comment: { body: string; hidden: boolean } | null;
@@ -51,6 +51,7 @@ export async function loadNotificationDetails(ids: string[]): Promise<Map<string
         actorName: nameSql,
         thread: { id: threads.id, title: threads.title, type: threads.type, hidden: threads.hidden, visibility: threads.visibility, authorId: threads.authorId },
         channelVisibility: channels.visibility,
+        channelArchived: channels.archived,
         post: { id: posts.id, body: posts.body, hidden: posts.hidden, authorId: posts.authorId },
         photo: { id: photos.id, title: photos.title, status: photos.status, uploaderId: photos.uploaderId },
         comment: { body: photoComments.body, hidden: photoComments.hidden },
@@ -84,7 +85,7 @@ export async function loadNotificationDetails(ids: string[]): Promise<Map<string
         recipient: { active: r.rStatus === "active", isOfficer: r.rRole === "officer", emailMode: parseMode(r.emailMode), pushMode: parseMode(r.pushMode) },
         actorId: r.n.actorId,
         actorName: r.actorName ?? "Someone",
-        thread: r.thread?.id ? { ...r.thread, channelVisibility: r.channelVisibility ?? "officers" } : null,
+        thread: r.thread?.id ? { ...r.thread, channelVisibility: r.channelVisibility ?? "officers", channelArchived: r.channelArchived ?? false } : null,
         post: r.post?.id ? r.post : null,
         photo: r.photo?.id ? { id: r.photo.id, title: r.photo.title, active: r.photo.status === "active", uploaderId: r.photo.uploaderId } : null,
         comment: r.comment?.body != null ? r.comment : null,
@@ -114,7 +115,7 @@ export async function blockedReason(d: NotificationDetail): Promise<string | nul
     case "new_thread":
       if (!d.thread || !d.post) return "post gone";
       if (d.thread.hidden) return "thread hidden";
-      if (!canSeeThread(who, { visibility: d.thread.channelVisibility }, d.thread)) return "not visible";
+      if (!canSeeThread(who, { visibility: d.thread.channelVisibility, archived: d.thread.channelArchived }, d.thread)) return "not visible";
       if (!canSeePost(who, d.post)) return "post hidden";
       return null;
     case "photo_comment":

@@ -122,7 +122,7 @@ describe("notification rendering", () => {
     recipient: { active: true, isOfficer: false, emailMode: "participating", pushMode: "participating" },
     actorId: "a1",
     actorName: "Olivia Officer",
-    thread: { id: "t1", title: "Homecoming", type: "discussion", hidden: false, visibility: "inherit", authorId: "x", channelVisibility: "all" },
+    thread: { id: "t1", title: "Homecoming", type: "discussion", hidden: false, visibility: "inherit", authorId: "x", channelVisibility: "all", channelArchived: false },
     post: { id: "p1", body: "See @[Max](11111111-1111-4111-8111-111111111111) there", hidden: false, authorId: "a1" },
     photo: null,
     comment: null,

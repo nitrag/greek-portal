@@ -12,7 +12,7 @@ export default async function ChannelPage({ params, searchParams }: PageProps<"/
   const data = await listThreads(caller, slug, page);
   if (!data) notFound();
   const { channel, threads, pages } = data;
-  const canPost = caller.isOfficer || channel.membersCanPost;
+  const canPost = !channel.archived && (caller.isOfficer || channel.membersCanPost);
   return (
     <BoardShell caller={caller} activeSlug={channel.slug}>
       <div className="mb-3 flex flex-wrap items-start gap-3">
@@ -26,6 +26,16 @@ export default async function ChannelPage({ params, searchParams }: PageProps<"/
           </Link>
         )}
       </div>
+      {sp.deleted === "1" && (
+        <p className="mb-3 rounded bg-gray-100 px-3 py-2 text-sm text-gray-700" role="status">
+          The thread was permanently deleted.
+        </p>
+      )}
+      {channel.archived && (
+        <p className="mb-3 rounded bg-gray-100 px-3 py-2 text-sm text-gray-700">
+          This channel is archived: it is read-only and hidden from members. Restore it in Admin → Settings → Discussions.
+        </p>
+      )}
       {threads.length === 0 ? (
         <div className="card text-center text-gray-600">No threads yet.</div>
       ) : (

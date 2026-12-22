@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   createThread,
   createUploadSlots,
+  deleteThread,
   DiscussionError,
   editPost,
   markAllNotificationsRead,
@@ -101,6 +102,21 @@ export async function moderateAction(fd: FormData) {
     default: return;
   }
   revalidatePath("/", "layout");
+}
+
+/** Officer permanent delete. Needs both acknowledgements from the confirm dialog; lands on the channel. */
+export async function deleteThreadAction(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  const c = await requireCaller();
+  let channelSlug = "";
+  const r = await guard(async () => {
+    ({ channelSlug } = await deleteThread(c, str(fd, "threadId"), {
+      acknowledged: fd.get("acknowledge") === "on",
+      confirmWord: str(fd, "confirmWord"),
+    }));
+  });
+  if (!r.ok) return r;
+  revalidatePath("/", "layout");
+  redirect(`/c/${channelSlug}?deleted=1`);
 }
 
 /** Thread page Subscribe / Unsubscribe (and the confirm shown from an email's unsubscribe link). */
