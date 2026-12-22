@@ -1,16 +1,30 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { getDb, type Db, type Tx } from "@/db";
-import { members, attachments, channels, mentions, postRevisions, posts, reactions, threadReads, threadRevisions, threads } from "@/db/schema";
+import {
+  members,
+  attachments,
+  channels,
+  memberReads,
+  mentions,
+  notifications,
+  postRevisions,
+  posts,
+  reactions,
+  threadReads,
+  threadRevisions,
+  threads,
+  threadSubscriptions,
+} from "@/db/schema";
 import { mentionsAll, parseMentions } from "@/lib/mentions";
 import { audit } from "@/server/audit";
 import { commitAttachments, prepareAttachments, removeAttachments } from "./attachments";
 import { notifyForPost } from "./notify";
 import { autoSubscribe } from "./subscriptions";
 import { markViewed } from "@/server/reads";
+import { deleteObject } from "@/server/storage";
 import { getChannel, isUuid } from "./read";
 import {
   canSeePost,
-
   DiscussionError,
   officersOnly,
   REACTION_EMOJI,
@@ -19,6 +33,7 @@ import {
 } from "./visibility";
 
 const MAX_TITLE = 200;
+const ARCHIVED = "This channel is archived. Its threads are read-only.";
 const MAX_BODY = 20_000;
 
 function cleanTitle(t: string) {
@@ -82,6 +97,7 @@ export type NewThreadInput = {
 export async function createThread(c: Caller, input: NewThreadInput): Promise<{ threadId: string }> {
   const channel = await getChannel(c, input.channelSlug);
   if (!channel) throw new DiscussionError("Channel not found.");
+  if (channel.archived) throw new DiscussionError(ARCHIVED);
   if (!c.isOfficer && !channel.membersCanPost) throw new DiscussionError("Only officers can start threads in this channel.");
   const title = cleanTitle(input.title);
   const body = cleanBody(input.body);
@@ -136,6 +152,7 @@ export async function reply(
 ): Promise<{ postId: string }> {
   const db = getDb();
   const { thread, channel } = await loadThread(db, c, input.threadId);
+  if (channel.archived) throw new DiscussionError(ARCHIVED);
   if (thread.locked && !c.isOfficer) throw new DiscussionError("This thread is locked.");
   const body = cleanBody(input.body);
   const restricted = officersOnly(channel, thread);
@@ -194,6 +211,7 @@ export async function editPost(
   const db = getDb();
   const { post, thread, channel } = await loadPost(db, c, postId);
   if (post.authorId !== c.memberId && !c.isOfficer) throw new DiscussionError("You can only edit your own posts.");
+  if (channel.archived) throw new DiscussionError(ARCHIVED);
   if (thread.locked && !c.isOfficer) throw new DiscussionError("This thread is locked.");
   const body = cleanBody(input.body);
   const title = post.isOpening && input.title !== undefined ? cleanTitle(input.title) : undefined;
@@ -254,7 +272,8 @@ export async function editPost(
 export async function toggleReaction(c: Caller, postId: string, emoji: string): Promise<void> {
   if (!(REACTION_EMOJI as readonly string[]).includes(emoji)) throw new DiscussionError("Unknown reaction.");
   const db = getDb();
-  const { post } = await loadPost(db, c, postId);
+  const { post, channel } = await loadPost(db, c, postId);
+  if (channel.archived) throw new DiscussionError(ARCHIVED);
   const removed = await db
     .delete(reactions)
     .where(and(eq(reactions.postId, post.id), eq(reactions.memberId, c.memberId), eq(reactions.emoji, emoji)))
@@ -346,3 +365,76 @@ async function setThreadFlag(c: Caller, threadId: string, flag: "locked" | "pinn
 export const setThreadLocked = (c: Caller, threadId: string, locked: boolean) => setThreadFlag(c, threadId, "locked", locked);
 export const setThreadPinned = (c: Caller, threadId: string, pinned: boolean) => setThreadFlag(c, threadId, "pinned", pinned);
 
+
+/* ---------------- permanent delete (officers only) ---------------- */
+
+/** The word an officer must type to confirm a permanent delete. */
+export const DELETE_CONFIRM_WORD = "DELETE";
+
+/**
+ * Permanently delete a thread with everything hanging off it: posts, revisions, reactions, mentions, reads,
+ * subscriptions, notifications (and their queued emails) and attachments, rows and stored files.
+ * Two acknowledgements are required: `acknowledged` (the "cannot be undone" checkbox) and `confirmWord`, which
+ * must be DELETE_CONFIRM_WORD. Only metadata is kept, in the audit log; the content is gone.
+ */
+export async function deleteThread(
+  c: Caller,
+  threadId: string,
+  confirm: { acknowledged: boolean; confirmWord: string },
+): Promise<{ channelSlug: string }> {
+  requireOfficerCaller(c);
+  if (!confirm.acknowledged) throw new DiscussionError("Tick the box to confirm this cannot be undone.");
+  if (confirm.confirmWord.trim() !== DELETE_CONFIRM_WORD) {
+    throw new DiscussionError(`Type ${DELETE_CONFIRM_WORD} to confirm.`);
+  }
+  const db = getDb();
+  const { thread, channel } = await loadThread(db, c, threadId);
+
+  const paths = await db.transaction(async (tx) => {
+    // lets the post_revisions append-only trigger accept these DELETEs (drizzle/0003_thread_purge.sql)
+    await tx.execute(sql`select set_config('app.purge_thread', 'on', true)`);
+    const postIds = (await tx.select({ id: posts.id }).from(posts).where(eq(posts.threadId, thread.id))).map((p) => p.id);
+    const anyPost = postIds.length ? postIds : [thread.id]; // inArray() needs a non-empty list; matches nothing
+
+    const files = await tx
+      .delete(attachments)
+      .where(or(eq(attachments.threadId, thread.id), inArray(attachments.postId, anyPost)))
+      .returning({ path: attachments.storagePath });
+    // email_queue rows cascade with their notification
+    await tx.delete(notifications).where(or(eq(notifications.threadId, thread.id), inArray(notifications.postId, anyPost)));
+    if (postIds.length) {
+      await tx.delete(mentions).where(inArray(mentions.postId, postIds));
+      await tx.delete(reactions).where(inArray(reactions.postId, postIds));
+      await tx.delete(postRevisions).where(inArray(postRevisions.postId, postIds));
+    }
+    await tx.delete(posts).where(eq(posts.threadId, thread.id));
+    await tx.delete(threadRevisions).where(eq(threadRevisions.threadId, thread.id));
+    await tx.delete(threadReads).where(eq(threadReads.threadId, thread.id));
+    await tx.delete(threadSubscriptions).where(eq(threadSubscriptions.threadId, thread.id));
+    await tx.delete(memberReads).where(and(eq(memberReads.targetType, "thread"), eq(memberReads.targetId, thread.id)));
+    await tx.delete(threads).where(eq(threads.id, thread.id));
+    await audit(tx, {
+      actorId: c.memberId,
+      action: "discussion.thread.delete",
+      tableName: "threads",
+      rowId: thread.id,
+      // metadata only: keeping the title or bodies here would defeat a permanent delete
+      oldValue: {
+        channel: channel.slug,
+        authorId: thread.authorId,
+        createdAt: thread.createdAt,
+        posts: postIds.length,
+        attachments: files.length,
+        hidden: thread.hidden,
+      },
+      newValue: null,
+    });
+    return files.map((f) => f.path);
+  });
+
+  // After commit: a failed object delete leaves an orphan in the bucket, never a dangling row.
+  const results = await Promise.allSettled(paths.map((p) => deleteObject(p)));
+  const failed = results.filter((r) => r.status === "rejected").length;
+  if (failed) console.error(`deleteThread ${thread.id}: ${failed} of ${paths.length} stored files could not be deleted`);
+  return { channelSlug: channel.slug };
+}

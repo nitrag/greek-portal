@@ -35,6 +35,7 @@ export async function listChannels(c: Caller) {
     .orderBy(asc(channels.sortOrder), asc(channels.name));
 }
 
+/** An open channel by slug. Officers also get archived ones (read-only), members never do. */
 export async function getChannel(c: Caller, slug: string) {
   const [row] = await getDb()
     .select()
@@ -42,7 +43,7 @@ export async function getChannel(c: Caller, slug: string) {
     .where(
       and(
         eq(channels.slug, slug),
-        eq(channels.archived, false),
+        c.isOfficer ? undefined : eq(channels.archived, false),
         c.isOfficer ? undefined : eq(channels.visibility, "all"),
       ),
     )

@@ -12,7 +12,7 @@ export default async function NewThreadPage({ params }: PageProps<"/c/[slug]/new
   const caller = await requireCaller();
   const channel = await getChannel(caller, slug);
   if (!channel) notFound();
-  if (!caller.isOfficer && !channel.membersCanPost) redirect(`/c/${slug}`);
+  if (channel.archived || (!caller.isOfficer && !channel.membersCanPost)) redirect(`/c/${slug}`);
   return (
     <BoardShell caller={caller} activeSlug={slug}>
       <p className="mb-2 text-sm">
