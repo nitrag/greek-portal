@@ -25,7 +25,9 @@ export async function generateMetadata(): Promise<Metadata> {
     description: `Private member portal for ${siteName}.`,
     manifest: "/manifest.webmanifest",
     icons: {
+      // the small one first: browsers take it for the tab; the bigger ones serve high-DPI and pinned tiles
       icon: [
+        { url: iconSrc("48", v), sizes: "48x48", type: "image/png" },
         { url: iconSrc("192", v), sizes: "192x192", type: "image/png" },
         { url: iconSrc("512", v), sizes: "512x512", type: "image/png" },
       ],

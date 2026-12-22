@@ -126,14 +126,14 @@ test("officer uploads an app icon; manifest and icons are public, small icons ar
     const v = /\?v=(\d+)/.exec(manifest.icons[0].src)![1];
 
     // icons, public, streamed, immutable with ?v=
-    for (const size of ["180", "192", "512", "maskable"]) {
+    for (const size of ["48", "180", "192", "512", "maskable"]) {
       const r = await anon.request.get(`/api/branding/icon/${size}?v=${v}`, { maxRedirects: 0 });
       expect(r.status()).toBe(200);
       expect(r.headers()["content-type"]).toBe("image/png");
       expect(r.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
       expect(r.headers()["etag"]).toBeTruthy();
       const png = await r.body();
-      expect(png.readUInt32BE(16)).toBe(size === "180" ? 180 : size === "192" ? 192 : 512);
+      expect(png.readUInt32BE(16)).toBe(size === "48" ? 48 : size === "180" ? 180 : size === "192" ? 192 : 512);
     }
     const noV = await anon.request.get("/api/branding/icon/180");
     expect(noV.headers()["cache-control"]).toBe("public, max-age=300");
@@ -150,6 +150,8 @@ test("officer uploads an app icon; manifest and icons are public, small icons ar
     await expect(head.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#112233");
     await expect(head.locator('meta[name="viewport"]')).toHaveAttribute("content", /viewport-fit=cover/);
     await expect(head.locator('link[rel="icon"][sizes="192x192"]')).toHaveAttribute("href", `/api/branding/icon/192?v=${v}`);
+    await expect(head.locator('link[rel="icon"][sizes="48x48"]')).toHaveAttribute("href", `/api/branding/icon/48?v=${v}`);
+    await expect(head.locator('link[rel="icon"][href="/favicon.ico"]')).toHaveCount(0);
 
     // remove: generated letter icon, still a 200 PNG
     await o.page.getByRole("button", { name: "Remove icon" }).click();
