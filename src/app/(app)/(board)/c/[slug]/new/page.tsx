@@ -22,7 +22,7 @@ export default async function NewThreadPage({ params }: PageProps<"/c/[slug]/new
       </p>
       <h1 className="mb-3 text-xl font-semibold">New thread in {channel.name}</h1>
       <div className="card">
-        <NewThreadForm action={createThreadAction} channel={slug} isOfficer={caller.isOfficer} />
+        <NewThreadForm action={createThreadAction} channel={slug} channelOfficersOnly={channel.visibility !== "all"} isOfficer={caller.isOfficer} />
       </div>
     </BoardShell>
   );

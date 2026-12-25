@@ -173,3 +173,43 @@ test("officer creates, edits, reorders, archives, restores and deletes channels"
     await officer.context.close();
   }
 });
+
+test("posting an announcement asks the officer to confirm notifying everyone", async ({ browser }) => {
+  const title = `Announce ${RUN}`;
+  const officer = await newSession(browser, OFFICER);
+  await officer.page.goto("/c/announcements/new");
+  await officer.page.getByLabel("Title").fill(title);
+  await officer.page.locator("textarea[name=body]").fill("Chapter meeting moved to Thursday.");
+  await officer.page.getByLabel("Type").selectOption("announcement");
+  await officer.page.getByRole("button", { name: "Post thread" }).click();
+
+  const dialog = officer.page.getByRole("dialog", { name: "Notify all members?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("every active member");
+
+  // cancelling posts nothing
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(officer.page).toHaveURL(/\/c\/announcements\/new$/);
+
+  // officers-only visibility changes who is told
+  await officer.page.getByLabel("Visibility").selectOption("officers");
+  await officer.page.getByRole("button", { name: "Post thread" }).click();
+  await expect(officer.page.getByRole("dialog", { name: "Notify all officers?" })).toBeVisible();
+  await officer.page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await officer.page.getByLabel("Visibility").selectOption("inherit");
+
+  await officer.page.getByRole("button", { name: "Post thread" }).click();
+  await dialog.getByRole("button", { name: "Post and notify everyone" }).click();
+  await expect(officer.page.getByRole("heading", { name: title })).toBeVisible();
+});
+
+test("a discussion thread posts without the announcement prompt", async ({ browser }) => {
+  const title = `No prompt ${RUN}`;
+  const officer = await newSession(browser, OFFICER);
+  await officer.page.goto("/c/general/new");
+  await officer.page.getByLabel("Title").fill(title);
+  await officer.page.locator("textarea[name=body]").fill("Just a discussion.");
+  await officer.page.getByRole("button", { name: "Post thread" }).click();
+  await expect(officer.page.getByRole("heading", { name: title })).toBeVisible();
+});
