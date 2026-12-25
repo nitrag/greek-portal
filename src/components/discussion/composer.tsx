@@ -149,6 +149,7 @@ export function PostForm({
   resetOnSuccess,
   existingAttachments,
   children,
+  confirm,
 }: {
   action: Action;
   hidden?: Record<string, string>;
@@ -163,8 +164,14 @@ export function PostForm({
   /** edit mode: files already on the post (can be removed) */
   existingAttachments?: AttachmentView[];
   children?: React.ReactNode;
+  /** return a prompt to make the author confirm before the form is sent (null: send at once) */
+  confirm?: (form: HTMLFormElement) => ConfirmPrompt | null;
 }) {
   const [gen, setGen] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const confirmed = useRef(false);
+  const [prompt, setPrompt] = useState<ConfirmPrompt | null>(null);
   const [uploading, setUploading] = useState(false);
   const [state, formAction] = useActionState<ActionResult | null, FormData>(async (prev, fd) => {
     const r = await action(prev, fd);
@@ -175,7 +182,19 @@ export function PostForm({
     return r;
   }, null);
   return (
-    <form action={formAction} className="space-y-3">
+    <form
+      ref={formRef}
+      action={formAction}
+      className="space-y-3"
+      onSubmit={(e) => {
+        if (!confirm || confirmed.current) return;
+        const p = confirm(e.currentTarget);
+        if (!p) return;
+        e.preventDefault();
+        setPrompt(p);
+        dialog.current?.showModal();
+      }}
+    >
       {Object.entries(hidden).map(([k, v]) => (
         <input key={k} type="hidden" name={k} value={v} />
       ))}
@@ -199,6 +218,44 @@ export function PostForm({
         )}
         <FormMessage state={state && !state.ok ? state : null} />
       </div>
+      {confirm && (
+        <dialog
+          ref={dialog}
+          aria-labelledby="post-confirm-title"
+          onClose={() => setPrompt(null)}
+          className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-gray-200 p-0 shadow-xl backdrop:bg-black/40"
+        >
+          <div className="space-y-4 p-5">
+            <h2 id="post-confirm-title" className="text-lg font-semibold">
+              {prompt?.title}
+            </h2>
+            <div className="text-sm text-gray-700">{prompt?.message}</div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={() => dialog.current?.close()}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                autoFocus
+                onClick={() => {
+                  dialog.current?.close();
+                  confirmed.current = true;
+                  try {
+                    formRef.current?.requestSubmit();
+                  } finally {
+                    confirmed.current = false;
+                  }
+                }}
+              >
+                {prompt?.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
     </form>
   );
 }
+
+export type ConfirmPrompt = { title: string; message: React.ReactNode; confirmLabel: string };
